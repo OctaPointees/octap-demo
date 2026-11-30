@@ -55,6 +55,8 @@ src/lib/supabase/server.ts          service-role client (server-only)
 src/lib/octap/server.ts             the one OctaPointClient (server-only)
 src/lib/octap/ops.ts                recordOp(): runs an OctaP write and logs it to octap_ops
 src/lib/api.ts                      browser fetch wrapper with a pluggable token getter
+src/lib/orders/service.ts           orders: create, pay, markPaidAndEarn, earn status (server-only)
+src/lib/payments/                   payment adapter (PaymentProvider) and the mock provider
 src/components/layout/*-slot.tsx    layout slots: header balance, header account, Inspector
 ```
 
@@ -68,6 +70,14 @@ src/components/layout/*-slot.tsx    layout slots: header balance, header account
 Schema changes go through the POC coordinator first, so parallel PRs don't conflict on `0001_init.sql`. After pulling one, run `npx supabase db reset`.
 
 RLS is on for every table. The server writes with the service role.
+
+## Checkout and earn
+
+1. The cart lives in the browser. `POST /api/orders` sends product ids and quantities only; the server prices the order from `products`.
+2. `POST /api/orders/:id/pay` moves the order `pending → awaiting_payment` in one conditional update, then starts the payment provider (`PAYMENT_PROVIDER`, default `mock`, which pays at once).
+3. Once the provider confirms the payment, `markPaidAndEarn` moves the order `awaiting_payment → paid` (again one conditional update) and calls `earnPoints` on `total_paid_minor` with the key `earn-<orderId>`. A double click or a retry returns the same earn.
+4. `GET /api/orders/:id` brings the earn up to date: a pending earn is matched in the member's transactions until it is confirmed. A call whose outcome is unknown is looked up by its key, then retried with the same key.
+5. After a failed earn (422 budget, 402 license, or a chain failure), `POST /api/orders/:id/earn` tries again with a new key (`earn-<orderId>-2`, `-3`, ...). The order stays paid either way.
 
 ## Production notes
 

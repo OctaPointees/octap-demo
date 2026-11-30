@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { CartButton } from "@/components/cart/cart-button";
 import { HeaderAccountSlot, HeaderBalanceSlot } from "@/components/layout/slots";
 
 export function SiteHeader() {
@@ -19,6 +20,7 @@ export function SiteHeader() {
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-3">
+          <CartButton />
           <HeaderBalanceSlot />
           <HeaderAccountSlot />
         </div>

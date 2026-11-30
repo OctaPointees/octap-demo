@@ -1,0 +1,254 @@
+"use client";
+
+import { CreditCard, Loader2 } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { useAuth } from "@/components/auth/auth-provider";
+import { useMember } from "@/components/auth/member-provider";
+import { EarnNotice } from "@/components/orders/earn-notice";
+import { OrderTimeline } from "@/components/orders/order-timeline";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { api, ApiError } from "@/lib/api";
+import { formatVnd } from "@/lib/money";
+import type { OrderView, PayResponse } from "@/lib/orders/types";
+import { formatPoints } from "@/lib/points";
+
+const POLL_MS = 3000;
+
+const STATUS_LABEL: Record<OrderView["status"], string> = {
+  pending: "Awaiting checkout",
+  awaiting_payment: "Payment in progress",
+  paid: "Paid",
+  payment_failed: "Payment failed",
+  refunded: "Refunded",
+};
+
+function needsPolling(order: OrderView): boolean {
+  return order.status === "awaiting_payment" || order.earn.state === "pending" || order.earn.state === "checking";
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function OrderPage({ orderId }: { orderId: string }) {
+  const { status } = useAuth();
+
+  if (status === "loading") return <Skeleton className="h-96 w-full max-w-xl" />;
+  if (status !== "signed-in") {
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <h1 className="font-heading text-2xl font-semibold tracking-tight">Your order</h1>
+        <p className="text-muted-foreground">Sign in with the button at the top of the page to see this order.</p>
+      </div>
+    );
+  }
+  return <SignedInOrder orderId={orderId} />;
+}
+
+function SignedInOrder({ orderId }: { orderId: string }) {
+  const { expireSession } = useAuth();
+  const { refresh: refreshMember } = useMember();
+  const [order, setOrder] = useState<OrderView | null>(null);
+  const [loadError, setLoadError] = useState<{ status: number | null; message: string } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  // a click is ignored while another request for the same action is in flight
+  const inFlight = useRef(false);
+
+  const handleError = useCallback(
+    (error: unknown) => {
+      if (error instanceof ApiError && error.status === 401) expireSession();
+    },
+    [expireSession],
+  );
+
+  const fetchOrder = useCallback(
+    (isActive: () => boolean = () => true) =>
+      api.get<OrderView>(`/api/orders/${orderId}`).then(
+        (next) => {
+          if (!isActive()) return;
+          setOrder(next);
+          setLoadError(null);
+        },
+        (error: unknown) => {
+          if (!isActive()) return;
+          handleError(error);
+          setLoadError({ status: error instanceof ApiError ? error.status : null, message: messageOf(error) });
+        },
+      ),
+    [orderId, handleError],
+  );
+  const load = useCallback(() => void fetchOrder(), [fetchOrder]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchOrder(() => active);
+    return () => {
+      active = false;
+    };
+  }, [fetchOrder]);
+
+  const polling = order ? needsPolling(order) : false;
+  useEffect(() => {
+    if (!polling) return;
+    const timer = window.setInterval(load, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [polling, load]);
+
+  // the header balance follows the earn: re-read it whenever the earn moves on
+  const earnState = order?.earn.state;
+  const lastEarnState = useRef(earnState);
+  useEffect(() => {
+    if (earnState && lastEarnState.current && earnState !== lastEarnState.current) void refreshMember();
+    lastEarnState.current = earnState;
+  }, [earnState, refreshMember]);
+
+  async function pay() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPaying(true);
+    setActionError(null);
+    try {
+      const result = await api.post<PayResponse>(`/api/orders/${orderId}/pay`);
+      if (result.redirectUrl) {
+        window.location.assign(result.redirectUrl);
+        return;
+      }
+      setOrder(result.order);
+      void refreshMember();
+    } catch (error) {
+      handleError(error);
+      setActionError(messageOf(error));
+      load();
+    } finally {
+      inFlight.current = false;
+      setPaying(false);
+    }
+  }
+
+  async function retryEarn() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setRetrying(true);
+    setActionError(null);
+    try {
+      setOrder(await api.post<OrderView>(`/api/orders/${orderId}/earn`));
+    } catch (error) {
+      handleError(error);
+      setActionError(messageOf(error));
+    } finally {
+      inFlight.current = false;
+      setRetrying(false);
+    }
+  }
+
+  if (!order) {
+    if (loadError?.status === 404) {
+      return (
+        <div className="flex flex-col items-start gap-3">
+          <h1 className="font-heading text-2xl font-semibold tracking-tight">Order not found</h1>
+          <Button asChild variant="outline">
+            <Link href="/">Back to the shop</Link>
+          </Button>
+        </div>
+      );
+    }
+    if (loadError) {
+      return (
+        <Alert variant="destructive" className="max-w-xl">
+          <AlertTitle>Could not load the order</AlertTitle>
+          <AlertDescription>{loadError.message}</AlertDescription>
+        </Alert>
+      );
+    }
+    return <Skeleton className="h-96 w-full max-w-xl" />;
+  }
+
+  const canPay = order.status === "pending" || order.status === "awaiting_payment";
+
+  return (
+    <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-heading text-2xl font-semibold tracking-tight">
+          Order <span className="font-mono text-lg text-muted-foreground">{order.id.slice(0, 8)}</span>
+        </h1>
+        <Badge variant={order.status === "paid" ? "default" : "secondary"}>{STATUS_LABEL[order.status]}</Badge>
+      </div>
+
+      {actionError && (
+        <Alert variant="destructive">
+          <AlertTitle>Something went wrong</AlertTitle>
+          <AlertDescription>{actionError}</AlertDescription>
+        </Alert>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Summary</CardTitle>
+          <CardDescription>Prices as the store charged them.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <ul className="flex flex-col gap-2 text-sm">
+            {order.items.map((item) => (
+              <li key={item.productId} className="flex justify-between gap-4">
+                <span>
+                  {item.name} <span className="text-muted-foreground">×{item.qty}</span>
+                </span>
+                <span className="tabular-nums">{formatVnd(item.unitMinor * item.qty)}</span>
+              </li>
+            ))}
+          </ul>
+          <dl className="flex flex-col gap-1 border-t pt-3 text-sm">
+            <div className="flex justify-between">
+              <dt className="text-muted-foreground">Subtotal</dt>
+              <dd className="tabular-nums">{formatVnd(order.subtotalMinor)}</dd>
+            </div>
+            {order.discountMinor > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Points discount ({formatPoints(order.pointsRedeemed)} pts)</dt>
+                <dd className="tabular-nums">−{formatVnd(order.discountMinor)}</dd>
+              </div>
+            )}
+            <div className="flex justify-between text-base font-semibold">
+              <dt>{order.status === "paid" || order.status === "refunded" ? "Paid" : "To pay"}</dt>
+              <dd className="tabular-nums">{formatVnd(order.totalPaidMinor)}</dd>
+            </div>
+          </dl>
+        </CardContent>
+        {canPay && (
+          <CardFooter className="flex-col items-stretch gap-2">
+            <Button size="lg" onClick={() => void pay()} disabled={paying}>
+              {paying ? <Loader2 className="animate-spin" aria-hidden /> : <CreditCard aria-hidden />}
+              {paying
+                ? "Paying…"
+                : order.status === "awaiting_payment"
+                  ? "Resume payment"
+                  : `Pay ${formatVnd(order.totalPaidMinor)}`}
+            </Button>
+            {order.paymentProvider !== "vnpay" && (
+              <p className="text-center text-xs text-muted-foreground">Demo payment: no money moves.</p>
+            )}
+          </CardFooter>
+        )}
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Progress</CardTitle>
+          <CardDescription>Points are earned on the amount you paid, once the payment succeeds.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <OrderTimeline order={order} />
+          <EarnNotice earn={order.earn} retrying={retrying} onRetry={() => void retryEarn()} />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

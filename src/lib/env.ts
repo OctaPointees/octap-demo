@@ -53,6 +53,16 @@ export function getOctapWebhookSecret(): string | null {
   return read("OCTAP_WEBHOOK_SECRET") ?? null;
 }
 
+/**
+ * `PAYMENT_PROVIDER`, default `mock`. An unknown value falls back to `mock` with a
+ * warning, so a typo never blocks checkout.
+ */
+export function getPaymentProviderName(): "mock" {
+  const value = read("PAYMENT_PROVIDER") ?? "mock";
+  if (value !== "mock") console.warn(`PAYMENT_PROVIDER=${value} is not supported; using mock`);
+  return "mock";
+}
+
 /** Names of required server variables that are missing, for the config notice. */
 export function missingServerEnv(): string[] {
   const required = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OCTAP_API_URL", "OCTAP_API_KEY"];
