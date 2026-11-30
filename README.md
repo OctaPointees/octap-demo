@@ -99,7 +99,55 @@ Before paying, the customer can use points on a pending order. One point is wort
 
 In the VNPay merchant portal, set the IPN URL to `<public origin>/api/payments/vnpay/ipn`. Locally that needs a tunnel; on Vercel the URL is already public.
 
+## Demo
+
+The 10-minute demo script (WF-02 and the customer side of WF-03, with what the SDK Inspector shows at each step) is in [`docs/demo-script.md`](docs/demo-script.md).
+
 ## Production notes
 
-- **User mapping:** a real store keeps its own `user_id ↔ member_id` table. OctaP has no field for a merchant's user ID. This POC skips the mapping.
-- **Secrets:** `SUPABASE_SERVICE_ROLE_KEY`, `OCTAP_API_KEY`, `OCTAP_WEBHOOK_SECRET` and `VNPAY_HASH_SECRET` are server-only. No `NEXT_PUBLIC_` variable holds a secret.
+This is a POC. A real store would close these gaps first:
+
+- **No user table linked to OctaP members.** The store has no `users` table. The OctaP `memberId` that `verifyCustomer` returns is the customer's only identity.
+  - A real store keeps its own `user_id ↔ member_id` table, because OctaP has no field for a merchant's user ID.
+  - It would use that table for addresses, support and order history that outlives a loyalty account.
+- **The session is kept in `sessionStorage`.**
+  - `@octap/browser-sdk` runs with `persistence: 'session'`, so closing the tab signs the customer out. Every server call re-checks the id_token with `verifyCustomer`.
+  - A real store would usually keep its own server session, issued once the token is verified, rather than send the OctaP token on every request.
+- **Payment runs in the VNPay sandbox only.**
+  - No real money moves. The mock provider (`PAYMENT_PROVIDER=mock`) is kept as a fallback.
+  - A refund reverses the order's points in OctaP. It does not refund the money through VNPay.
+- **Secrets stay on the server.** `SUPABASE_SERVICE_ROLE_KEY`, `OCTAP_API_KEY`, `OCTAP_WEBHOOK_SECRET` and the VNPay hash secret are read only in `src/lib/env.ts`. No `NEXT_PUBLIC_` variable holds a secret.
+- **The Inspector is a demo tool.** It shows the signed-in customer's own OctaP calls, redacted. A real store would not show its API log to customers.
+
+## Deploy checklist (Vercel)
+
+The OctaP and VNPay side of this list is OCT-392, which the Owner and System Admin do on testnet. Set every value in Vercel's environment variables (Production and Preview), and in a local `.env.local` that is never committed.
+
+| Variable | Where it comes from |
+| --- | --- |
+| `NEXT_PUBLIC_OCTAP_API_URL`, `OCTAP_API_URL` | OctaP Core testnet API URL |
+| `NEXT_PUBLIC_OCTAP_ORG_ID` | the demo organization's ID |
+| `NEXT_PUBLIC_OCTAP_GOOGLE_CLIENT_ID` | OctaP's Google client. The Vercel URL must be an allowed origin on it. |
+| `OCTAP_API_KEY` | an API key with `read` and `write` scopes, created by the Owner in the console |
+| `OCTAP_WEBHOOK_SECRET` | shown once when the Owner registers `https://<vercel-url>/api/octap/webhook` in the console |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | the hosted Supabase project, with `supabase/migrations/0001_init.sql` and `seed.sql` applied |
+| `POINT_VALUE_MINOR` | store value of one point in đồng (default 1000) |
+| `PAYMENT_PROVIDER` | `vnpay` for the demo, `mock` as the fallback |
+| `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | the VNPay sandbox merchant. Set its IPN URL to `https://<vercel-url>/api/payments/vnpay/ipn` in the merchant portal. |
+| `VNPAY_URL` | the sandbox payment URL (`https://sandbox.vnpayment.vn/paymentv2/vpcpay.html`) |
+| `VNPAY_RETURN_URL` | `https://<vercel-url>/payments/vnpay/return` |
+| `OCTAP_CAMPAIGN_ID` | optional: a live campaign that boosts earns |
+
+On testnet, the organization also needs everything else in OCT-392's checklist:
+- a license covering earns, POS reserves and paid claims (otherwise 402);
+- a provisioned program;
+- an earn rate and issuance budget;
+- one ACTIVE paid voucher with `perMemberLimit` 1–2;
+- a demo Google account with one confirmed earn made at least an hour before the demo.
+
+## TODO (OCT-393)
+
+- [ ] Bump `@octap/sdk` to 0.4.0 and `@octap/contracts` to 0.3.0 once octap-core PR #130 is merged and published, then commit the lockfile. This also brings `campaignId` on earns.
+- [ ] Deploy to Vercel with every variable above set.
+- [ ] Two full dry runs of `docs/demo-script.md` on the deployed URL, with no manual fixes.
+- [ ] Record the backup video of a full run.
