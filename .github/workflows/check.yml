@@ -1,0 +1,40 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Dummy values: the build must succeed without real services.
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_OCTAP_API_URL: https://octap.example.invalid
+      NEXT_PUBLIC_OCTAP_ORG_ID: ci-org
+      NEXT_PUBLIC_OCTAP_GOOGLE_CLIENT_ID: ci-google-client
+      SUPABASE_URL: http://127.0.0.1:54321
+      SUPABASE_SERVICE_ROLE_KEY: ci-dummy
+      OCTAP_API_URL: https://octap.example.invalid
+      OCTAP_API_KEY: ci-dummy
+      OCTAP_WEBHOOK_SECRET: ci-dummy
+      POINT_VALUE_MINOR: "1000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
