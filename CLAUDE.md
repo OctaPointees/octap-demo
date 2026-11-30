@@ -9,7 +9,7 @@ Read `AGENTS.md` too. This repo is on Next.js 16, so check `node_modules/next/di
 - **PR body:** `Closes OCT-XXX`, what changed, and how you verified it.
 - **Stacked PRs:** base the PR on the upstream branch, not `main`. Update a stack by rebasing, never by merging. After the upstream is squash-merged, run `git rebase --onto origin/main <old-upstream-tip> <branch>` and force-push with `--force-with-lease`.
 - **No AI attribution:** no `Co-Authored-By` trailers and no "Generated with" lines, in commits, PRs or code.
-- **Before pushing:** `npm run lint && npm run typecheck && npm run build` must pass. CI runs the same checks.
+- **Before pushing:** `npm run lint && npm run typecheck && npm test && npm run build` must pass. CI runs the same checks.
 
 ## Architecture rules
 

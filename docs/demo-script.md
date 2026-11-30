@@ -2,7 +2,7 @@
 
 This script covers **WF-02** (earn points, redeem points at checkout) and the **customer side of WF-03** (claim and use a voucher) from the signed Review 2 commitment (BM04). The store calls OctaP only through the public API and SDKs. The **SDK Inspector** drawer stays open the whole time: it is what the audience watches.
 
-> **Status:** steps 1–3, 5, 6 and the exception cases 7a, 7c and 7d match the merged code (OCT-385 to OCT-388, OCT-390, OCT-391). Steps marked *(pending OCT-xxx)* follow that ticket's spec, not shipped code: refresh them once it merges, then do the two rehearsals (see the end).
+> **Status:** every step matches the merged code (OCT-385 to OCT-391). What's left is the live setup (OCT-392) and the two rehearsals (see the end).
 
 ## Before the demo
 
@@ -97,27 +97,35 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 - "PENDING means accepted by OctaP and on its way to the chain. CONFIRMED means it's on Sui."
 - "The points become spendable only now."
 
-## 4. Redeem points at checkout (3:00–4:30) *(pending OCT-389)*
+## 4. Redeem points at checkout (3:00–4:30)
+
+**Needs:** the member already has **confirmed** points and an on-chain points account. The first earn opens the account, which is why "Before the demo" asks for a purchase an hour early. Without it, the panel says **No points account yet**.
 
 **Click:**
-1. Add a product and check out.
-2. Move the **Use points** slider. It is capped by the confirmed balance and by the order total.
-3. Confirm, then approve the spend in the signing prompt.
-4. Pay the rest through VNPay, as in step 2.
-   - If the points cover the whole total, the store skips VNPay and marks the order paid at once (OCT-388 behaviour), with no earn.
+1. Add a product, check out, and place the order.
+2. On the order page, the **Use points** panel sits above Pay. It shows "N pts available · 1 pt = …".
+   - Move the slider. It is capped by the confirmed balance and by what the subtotal needs.
+3. Click **Use N points**. The panel asks you to **Approve spending N points for X off this order**.
+4. Click **Approve** (it shows **Approving…**), and approve on the device.
+5. The order shows the discount and the lower amount to pay. Pay the rest as in step 2.
+   - If the points cover the whole total, there is nothing to pay: the store marks the order paid at once without VNPay, and there is no earn.
 
 **The store shows:**
-- the order shows the discount and the reduced amount to pay.
+- the discount and the reduced total on the order;
+- while an approval is still being checked: "Checking your points approval… Payment waits until it is confirmed." Pay is refused until it settles, so the total can't change after payment.
 
 **The Inspector shows:**
-- `reservePosRedemption` · key `redeem-<orderId>-1`;
-- `finalizePosRedemption`;
-- the webhook `credits.redemption.confirmed`, after which the rows turn **CONFIRMED**;
-- then a new `earnPoints` on the reduced amount paid.
+- `reservePosRedemption` · key `redeem-<orderId>-1`. It turns **CONFIRMED** once the spend lands;
+- `finalizePosRedemption` · key `redeem-<orderId>-1:finalize-1`;
+- the webhook `credits.redemption.confirmed`;
+- after paying the rest, a new `earnPoints` on the reduced amount (`earn-<orderId>`).
+
+**If you want to show a refusal:** click **Cancel** instead of Approve. The panel says **No points were spent**, and the held points return within 30 minutes. Choosing a different amount afterwards uses `redeem-<orderId>-2`.
 
 **Say:**
 - "The merchant's API key can't spend a customer's points. The customer signs the spend on their own device."
 - "The value of a point is a store setting (`POINT_VALUE_MINOR`); OctaP doesn't set it."
+- "Points are earned only on the money actually paid."
 
 ## 5. Claim and use a voucher (4:30–6:30)
 
@@ -170,6 +178,12 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
      - the order status **Refunded**, and **Points reversed** in Progress;
      - the header balance drops.
    - The Refund button is gone: only a paid order can be refunded.
+3. *(Optional)* Refund the order from step 4, which was paid partly with points.
+   - **The Inspector shows** two reversals, in this order:
+     - `reverseTransaction` · `refund-<orderId>`, for the earned points;
+     - `reverseTransaction` · `refund-redeem-<orderId>`, which gives back the points spent at checkout.
+   - The earn is always reversed first. If it can't be (for example, those points were already spent), the refund stops and the spent points are not given back.
+   - An order paid fully with points has no earn, so only `refund-redeem-<orderId>` runs.
 
 **Say:**
 - "A refund reverses the points in OctaP's ledger and on Sui."
@@ -252,7 +266,6 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 ## Rehearsals and backup video (TODO, OCT-393)
 
-- [ ] Refresh step 4 once OCT-389 merges. That includes the 0 ₫ order, which skips VNPay and is marked paid directly. Also add the second `reverseTransaction` row (`refund-redeem-<orderId>`) to step 6 for an order paid with points.
 - [ ] Prepare the 422 rehearsal order for 7b, or the second organization if OCT-392 picks that.
 - [ ] Dry run 1 on the deployed URL, with no manual fixes. Note the timings.
 - [ ] Dry run 2 on the deployed URL, with no manual fixes.
