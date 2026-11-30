@@ -41,6 +41,7 @@ DOCKER_HOST=npipe:////./pipe/docker_engine npx supabase start
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Generate route types, then `tsc --noEmit` |
 | `npm run build` | Production build |
+| `npm test` | Vitest: VNPay signing vectors, plus IPN scenarios against the local Supabase (skipped without `SUPABASE_*`) |
 | `npm run db:start` / `db:reset` / `db:stop` | Local Supabase stack |
 
 CI (`.github/workflows/check.yml`) runs lint, typecheck and build on every PR and on every push to `main`. It builds with dummy env values.
@@ -79,7 +80,16 @@ RLS is on for every table. The server writes with the service role.
 4. `GET /api/orders/:id` brings the earn up to date: a pending earn is matched in the member's transactions until it is confirmed. A call whose outcome is unknown is looked up by its key, then retried with the same key.
 5. After a failed earn (422 budget, 402 license, or a chain failure), `POST /api/orders/:id/earn` tries again with a new key (`earn-<orderId>-2`, `-3`, ...). The order stays paid either way.
 
+### VNPay sandbox (`PAYMENT_PROVIDER=vnpay`)
+
+1. `pay` sends the browser to VNPay with a signed URL: HMAC-SHA512 over the sorted, form-encoded `vnp_*` query, `vnp_Amount = total_paid_minor × 100`, `vnp_TxnRef` = the order id without hyphens.
+2. VNPay brings the customer back to `/payments/vnpay/return`. That page only shows the result: anyone can open the URL, so it never pays or earns.
+3. VNPay's IPN (`GET /api/payments/vnpay/ipn`, server to server) is what settles the order. It checks the signature (97), the order and merchant code (01) and the amount (04). Paid → `markPaidAndEarn`; cancelled or failed → `payment_failed`, no earn. A repeat for a settled order answers 02 and earns nothing new.
+4. An order with nothing to pay (`total_paid_minor = 0`, e.g. points cover it all) never goes to VNPay: `pay` marks it paid directly, with `payment_provider = 'none'`.
+
+In the VNPay merchant portal, set the IPN URL to `<public origin>/api/payments/vnpay/ipn`. Locally that needs a tunnel; on Vercel the URL is already public.
+
 ## Production notes
 
 - **User mapping:** a real store keeps its own `user_id ↔ member_id` table. OctaP has no field for a merchant's user ID. This POC skips the mapping.
-- **Secrets:** `SUPABASE_SERVICE_ROLE_KEY`, `OCTAP_API_KEY` and `OCTAP_WEBHOOK_SECRET` are server-only. No `NEXT_PUBLIC_` variable holds a secret.
+- **Secrets:** `SUPABASE_SERVICE_ROLE_KEY`, `OCTAP_API_KEY`, `OCTAP_WEBHOOK_SECRET` and `VNPAY_HASH_SECRET` are server-only. No `NEXT_PUBLIC_` variable holds a secret.

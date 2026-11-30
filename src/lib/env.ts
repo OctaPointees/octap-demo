@@ -53,14 +53,35 @@ export function getOctapWebhookSecret(): string | null {
   return read("OCTAP_WEBHOOK_SECRET") ?? null;
 }
 
+export type PaymentProviderName = "mock" | "vnpay";
+
 /**
- * `PAYMENT_PROVIDER`, default `mock`. An unknown value falls back to `mock` with a
- * warning, so a typo never blocks checkout.
+ * `PAYMENT_PROVIDER`: `mock` (default) or `vnpay`. An unknown value falls back to
+ * `mock` with a warning, so a typo never blocks checkout.
  */
-export function getPaymentProviderName(): "mock" {
+export function getPaymentProviderName(): PaymentProviderName {
   const value = read("PAYMENT_PROVIDER") ?? "mock";
-  if (value !== "mock") console.warn(`PAYMENT_PROVIDER=${value} is not supported; using mock`);
+  if (value === "mock" || value === "vnpay") return value;
+  console.warn(`PAYMENT_PROVIDER=${value} is not supported; using mock`);
   return "mock";
+}
+
+export interface VnpayEnv {
+  tmnCode: string;
+  hashSecret: string;
+  /** The payment page, e.g. https://sandbox.vnpayment.vn/paymentv2/vpcpay.html */
+  url: string;
+  /** Where VNPay sends the customer back: this store's /payments/vnpay/return. */
+  returnUrl: string;
+}
+
+/** VNPay sandbox merchant settings; null until all four are set. */
+export function getVnpayEnv(): VnpayEnv | null {
+  const tmnCode = read("VNPAY_TMN_CODE");
+  const hashSecret = read("VNPAY_HASH_SECRET");
+  const url = read("VNPAY_URL");
+  const returnUrl = read("VNPAY_RETURN_URL");
+  return tmnCode && hashSecret && url && returnUrl ? { tmnCode, hashSecret, url, returnUrl } : null;
 }
 
 /** Names of required server variables that are missing, for the config notice. */
@@ -71,7 +92,7 @@ export function missingServerEnv(): string[] {
 
 /** Thrown when a route needs a service whose env is not set. Routes map it to 503. */
 export class NotConfiguredError extends Error {
-  constructor(readonly service: "supabase" | "octap") {
+  constructor(readonly service: "supabase" | "octap" | "vnpay") {
     super(`${service} is not configured: set its variables in .env.local (see .env.example)`);
     this.name = "NotConfiguredError";
   }
