@@ -71,3 +71,68 @@ export interface PayResponse {
   /** Set when the provider wants the browser to go somewhere (VNPay); the mock pays in place. */
   redirectUrl: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// Redeem points at checkout (OCT-389)
+// ---------------------------------------------------------------------------
+
+/**
+ * Where the order's points redemption stands.
+ * - `open`: points can be used on this order.
+ * - `checking`: a signed redemption was sent and its outcome is not known yet.
+ * - `applied`: the discount is on the order.
+ * - `closed`: the order is past checkout, so points can no longer be used.
+ */
+export type RedeemState = "open" | "checking" | "applied" | "closed";
+
+/** `GET /api/orders/:id/redeem`. */
+export interface RedeemQuote {
+  state: RedeemState;
+  /** The store's value of one point, VND minor units. OctaP does not set it. */
+  pointValueMinor: number;
+  confirmedBalance: number;
+  /** min(confirmed balance, points that cover the subtotal). 0 when nothing can be used. */
+  maxPoints: number;
+  /** False until the member's first earn opens their on-chain account. */
+  creditAccountOpen: boolean;
+  /** Points held by a reservation the customer has not signed yet, if any. */
+  heldPoints: number | null;
+}
+
+/** Body of `POST /api/orders/:id/redeem/reserve`. The server works out the discount. */
+export interface ReserveBody {
+  points: number;
+}
+
+/** What the customer's device signs. */
+export interface ReserveResponse {
+  digest: string;
+  transactionBytes: string;
+  pointsAmount: number;
+  discountMinor: number;
+}
+
+/** Body of `POST /api/orders/:id/redeem/finalize`. */
+export interface FinalizeBody {
+  digest: string;
+  signature: string;
+}
+
+/**
+ * Codes the redeem routes answer with, for the customer messages:
+ * - `not_enough_points`: the confirmed balance doesn't cover the points.
+ * - `no_credit_account`: no earn has opened the member's on-chain account yet.
+ * - `reservation_expired`: the signing window passed; reserve again.
+ * - `checking`: a signed redemption's outcome is not known yet.
+ * - `license`: 402 from OctaP.
+ */
+export type RedeemErrorCode =
+  | "invalid_points"
+  | "not_open"
+  | "not_enough_points"
+  | "no_credit_account"
+  | "reservation_expired"
+  | "redeem_failed"
+  | "checking"
+  | "license"
+  | "octap_error";

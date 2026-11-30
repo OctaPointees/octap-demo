@@ -8,6 +8,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { useMember } from "@/components/auth/member-provider";
 import { EarnNotice } from "@/components/orders/earn-notice";
 import { OrderTimeline } from "@/components/orders/order-timeline";
+import { RedeemPanel } from "@/components/orders/redeem-panel";
 import { RefundButton } from "@/components/orders/refund-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -59,6 +60,8 @@ function SignedInOrder({ orderId }: { orderId: string }) {
   const [loadError, setLoadError] = useState<{ status: number | null; message: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
+  // a points redemption under way holds back payment, so the total can't change after paying
+  const [redeeming, setRedeeming] = useState(false);
   const [retrying, setRetrying] = useState(false);
   // a click is ignored while another request for the same action is in flight
   const inFlight = useRef(false);
@@ -224,8 +227,11 @@ function SignedInOrder({ orderId }: { orderId: string }) {
           </dl>
         </CardContent>
         {canPay && (
-          <CardFooter className="flex-col items-stretch gap-2">
-            <Button size="lg" onClick={() => void pay()} disabled={paying}>
+          <CardFooter className="flex-col items-stretch gap-3">
+            {order.status === "pending" && order.discountMinor === 0 && (
+              <RedeemPanel orderId={order.id} onApplied={setOrder} onBusyChange={setRedeeming} />
+            )}
+            <Button size="lg" onClick={() => void pay()} disabled={paying || redeeming}>
               {paying ? <Loader2 className="animate-spin" aria-hidden /> : <CreditCard aria-hidden />}
               {paying
                 ? "Paying…"
