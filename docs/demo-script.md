@@ -2,7 +2,7 @@
 
 This script covers **WF-02** (earn points, redeem points at checkout) and the **customer side of WF-03** (claim and use a voucher) from the signed Review 2 commitment (BM04). The store calls OctaP only through the public API and SDKs. The **SDK Inspector** drawer stays open the whole time: it is what the audience watches.
 
-> **Status:** draft written before every feature PR merged. Steps marked *(pending OCT-xxx)* follow that ticket's spec, not shipped code. Refresh the clicks and messages once it merges, then do the two rehearsals (see the end).
+> **Status:** steps 1–3, 5, 6 and the exception cases 7a, 7c and 7d match the merged code (OCT-385, 386, 387, 390, 391). Steps marked *(pending OCT-xxx)* follow that ticket's spec, not shipped code: refresh them once it merges, then do the two rehearsals (see the end).
 
 ## Before the demo
 
@@ -10,11 +10,11 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 - [ ] Every item of OCT-392 is done on testnet: license, program, budget, API key, webhook endpoint, Google origins, VNPay sandbox merchant, and one ACTIVE **paid** voucher with `perMemberLimit` 1–2.
 - [ ] The demo Google account has made **one confirmed earn**. Redeeming at checkout needs confirmed points and the on-chain account that the first earn opens.
 - [ ] The demo account holds **no** copy of the limited voucher yet, so the limit case (7d) starts from zero.
-- [ ] The 422 budget case (7b) has its setup ready. See the note in that step.
+- [ ] The 422 budget case (7b) has its setup ready. By default, that means a rehearsal order whose earn already failed with 422. See the note in that step.
 
 **Ten minutes before**
 - [ ] Open the deployed store in a fresh browser window, at 100% zoom with no extensions in view.
-- [ ] Open a second tab on the same store for the voucher reuse case (7c).
+- [ ] Open a second tab on `/account` for the voucher reuse case (7c). Sign in there too, since the session is per tab.
 - [ ] Sign in once, so Google doesn't ask for consent on stage. Then sign out again.
 - [ ] Have the VNPay sandbox test card at hand (number, name, date, OTP from the VNPay sandbox docs).
 - [ ] Have the backup video open in another window, in case testnet or VNPay is down.
@@ -55,9 +55,10 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 ## 2. Buy and pay (0:45–2:00)
 
 **Click:**
-1. Add two products to the cart, for example the **Linen Camp Shirt** and the **Heavyweight Tee**.
-2. Open the cart and click **Checkout**.
-3. Place the order, then click **Pay** on the order page.
+1. Click **Add to cart** on two products, for example the **Linen Camp Shirt** and the **Heavyweight Tee**.
+2. Open the cart in the header and click **Checkout**.
+3. Click **Place order**. The store opens the order page.
+4. Click **Pay 658.000 ₫** (the label shows the total).
    - With `PAYMENT_PROVIDER=mock`, the order is paid at once.
    - With `PAYMENT_PROVIDER=vnpay` *(pending OCT-388)*:
      1. Pay with the sandbox test card on VNPay's page.
@@ -65,7 +66,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
      3. VNPay sends you back to the order page.
 
 **The store shows:**
-- order timeline: **Order placed → Paid → Points pending** (with the estimate).
+- the order page's **Progress** card: **Order placed → Paid → Points pending**, with "About N points" under it.
 
 **The Inspector shows:**
 - `earnPoints` · key `earn-<orderId>` · **PENDING**;
@@ -78,11 +79,11 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 ## 3. The earn is confirmed (2:00–3:00)
 
-**Wait** a few seconds on the order page. Don't reload.
+**Wait** a few seconds on the order page. Don't reload; the page and the Inspector both refresh every 3 seconds.
 
 **The store shows:**
-- order timeline: **Points confirmed** with the final points;
-- the header balance goes up.
+- **Progress**: **Points confirmed**, with the final points;
+- the header balance chip goes up.
 
 **The Inspector shows:**
 - the `earnPoints` row turns **CONFIRMED**;
@@ -114,7 +115,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 - "The merchant's API key can't spend a customer's points. The customer signs the spend on their own device."
 - "The value of a point is a store setting (`POINT_VALUE_MINOR`); OctaP doesn't set it."
 
-## 5. Claim and use a voucher (4:30–6:30) *(pending OCT-390, PR #5)*
+## 5. Claim and use a voucher (4:30–6:30)
 
 **Claim:**
 1. Open **Rewards** in the header.
@@ -122,45 +123,53 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 3. The button moves through **Reserving… → Signing… → Confirming on-chain…**.
 
 - **The Inspector shows:**
-  - `claimVoucher` · **RESERVED**;
+  - `claimVoucher` · key `claim-<memberId>-<voucherId>-1` · **RESERVED**;
   - after the webhook `credits.redemption.confirmed`, it turns **AVAILABLE**.
 - **The store shows:**
-  - the voucher in **My vouchers**.
+  - in **My vouchers** (below the catalog, and on `/account`), the voucher moves from **Confirming** to **Ready to use**;
+  - the card reads "Limit N per member · you have 1".
 
 **Use:**
 1. In **My vouchers**, click **Use**.
-2. Check the voucher named in the dialog, then approve the signing prompt.
+2. The dialog asks **Use this voucher?** and names it.
+3. Click **Use voucher**, which moves through **Preparing… → Signing…**, and approve the signing prompt.
+4. The dialog ends on **Voucher used**.
 
 - **The Inspector shows:**
-  - `prepareVoucherUse / finalizeVoucherUse` · **AVAILABLE**;
+  - `prepareVoucherUse / finalizeVoucherUse` · key `use-<serialCode>-1` · **AVAILABLE**;
   - after the webhook `voucher.redeemed`, it turns **REDEEMED**;
   - the claim row turns REDEEMED too.
+- **The store shows:**
+  - **Used** with the date, in My vouchers.
 
 **Say:**
 - "The voucher is an object the customer owns on Sui."
 - "Spending points and using the voucher are both signed by the customer, and the chain marks it used. Each voucher works once."
+- "The store applies the benefit when OctaP's `voucher.redeemed` webhook arrives."
 
-## 6. Refund an order (6:30–7:30) *(pending OCT-391)*
+## 6. Refund an order (6:30–7:30)
 
-**Before:** prepare a second paid order, placed in step 2's flow just before this step, so its earn is still **PENDING**.
+**Before:** place and pay a second order just before this step (step 2's flow), so its earn is still **Points pending**.
 
 **Click:**
-1. On that order, click **Refund order** while its points are still pending.
-   - **The store says:** to try again once the points are confirmed.
+1. On that order, click **Refund order** while its points are still pending, and confirm the browser prompt.
+   - **The store shows:** "The points for this order are not confirmed yet. Try again once the points are confirmed."
    - **The Inspector shows:** `reverseTransaction` · key `refund-<orderId>` · **FAILED**.
    - Nothing was reversed.
-2. Wait for the order's earn to turn CONFIRMED, then click **Refund order** again.
+2. Wait for **Points confirmed**, then click **Refund order** again.
    - **The Inspector shows:**
-     - the same `refund-<orderId>` row turns **CONFIRMED**;
+     - the **same** `refund-<orderId>` row turns **CONFIRMED**;
      - the webhook `credits.reversed` arrives;
      - the order's `earnPoints` row turns **REVERSED**.
-   - **The store shows:** the order is `refunded`, and the header balance drops.
-3. Click **Refund order** a third time.
-   - It changes nothing: same key, one reversal.
+   - **The store shows:**
+     - "Order refunded. Points were taken back.";
+     - the order status **Refunded**, and **Points reversed** in Progress;
+     - the header balance drops.
+   - The Refund button is gone: only a paid order can be refunded.
 
 **Say:**
 - "A refund reverses the points in OctaP's ledger and on Sui."
-- "The same key means a refund can be retried safely but is never applied twice."
+- "The same key means a refund can be retried safely but is never applied twice. The failed first attempt did nothing, so the retry under that key went through."
 - "The money refund itself is VNPay's job and is out of scope here."
 
 ## 7. Exception cases (7:30–9:30)
@@ -172,7 +181,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 2. Double-click **Pay** quickly. Or open the order in two tabs and press Pay in both.
 
 **Expected:**
-- **The store shows:** the order is paid once.
+- **The store shows:** the order is **Paid** once.
 - **The Inspector shows:** exactly **one** `earnPoints` row with key `earn-<orderId>`.
 
 **Say:**
@@ -180,43 +189,42 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 ### 7b. Budget exhausted (422)
 
+**Default setup:** a rehearsal order whose earn already failed with 422. Open its order page from `/account`. This needs no live budget change, so it can't break the rest of the demo.
+- **Alternative:** the same flow on a second, nearly empty demo organization (OCT-392 decides).
+
 **Expected:**
 - **The store shows:**
-  - the order stays **paid**;
-  - "The program's points budget is used up; the order is paid but no points were earned", with a retry offered.
+  - the order stays **Paid**, with **Points pending** marked failed;
+  - **No points for this order**: "The program's points budget is used up; the order is paid but no points were earned.";
+  - a **Try earning again** button, which uses a new key (`earn-<orderId>-2`).
 - **The Inspector shows:**
   - `earnPoints` · **FAILED**;
-  - its error is `statusCode: 422`.
-
-**Setup note (open):** the demo budget must be large for steps 2–6 but used up for this case. Choose one before the rehearsal:
-- show it on a second, nearly empty demo organization;
-- run it last, with an order large enough to exceed what's left;
-- or open a rehearsal order that already failed and expand its row in the Inspector.
+  - expanding it shows `statusCode: 422`.
 
 **Say:**
 - "OctaP never issues points beyond the budget the Owner funded."
 - "The store's payment is unaffected."
 
-### 7c. Using a voucher twice *(pending OCT-390)*
+### 7c. Using a voucher twice
 
 **Click:**
-1. Open **My vouchers** in two tabs on the same voucher, before using it.
-2. Use it in tab 1.
-3. Then press **Use** in tab 2.
+1. Before step 5's **Use**, have the same voucher showing as **Ready to use** in My vouchers in both tabs.
+2. Use it in tab 1 (step 5).
+3. In tab 2, which still shows **Use**, click **Use**, then **Use voucher**.
 
 **Expected:**
 - **The store shows:** "This voucher was already used. Each voucher works once."
-- **The Inspector shows:** no second redemption on-chain.
+- **The Inspector shows:** no second `voucher.redeemed`. The voucher's rows stay REDEEMED.
 
-### 7d. Per-member limit *(pending OCT-390)*
+### 7d. Per-member limit
 
 **Click:**
-1. Claim the limited voucher until you hold `perMemberLimit` copies. The card shows "Limit N per member · you have N".
-2. Press **Claim** once more.
+1. Claim the limited voucher until the card reads "Limit N per member · you have N".
+2. Press **Claim** once more. It stays clickable on purpose.
 
 **Expected:**
-- **The store shows:** "You already hold the most of this voucher one member can have (N)…".
-- **The Inspector shows:** the extra `claimVoucher` row's error is OctaP's 409.
+- **The store shows:** "You already hold the most of this voucher one member can have (N). Use one first, or pick another voucher."
+- **The Inspector shows:** the extra `claimVoucher` row with OctaP's 409 in its error.
 
 **Say:**
 - "The rule lives in OctaP, not in the store's UI. The button stays clickable on purpose to show OctaP refusing."
@@ -239,7 +247,8 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 ## Rehearsals and backup video (TODO, OCT-393)
 
-- [ ] Refresh steps 2 and 4–7 once OCT-387, OCT-388, OCT-389, OCT-390 and OCT-391 have merged.
+- [ ] Refresh step 4 once OCT-389 merges, and the VNPay part of step 2 once OCT-388 merges.
+- [ ] Prepare the 422 rehearsal order for 7b, or the second organization if OCT-392 picks that.
 - [ ] Dry run 1 on the deployed URL, with no manual fixes. Note the timings.
 - [ ] Dry run 2 on the deployed URL, with no manual fixes.
 - [ ] Record the backup video of a full run.
