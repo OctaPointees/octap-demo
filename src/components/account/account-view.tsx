@@ -6,6 +6,7 @@ import { RefreshCw } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
 import { useMember } from "@/components/auth/member-provider";
+import { MyVouchers } from "@/components/rewards/my-vouchers";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -141,6 +142,8 @@ export function AccountView() {
           )}
         </CardContent>
       </Card>
+
+      <MyVouchers />
 
       <p className="text-xs text-muted-foreground">
         Member ID <code className="font-mono">{me.memberId}</code>

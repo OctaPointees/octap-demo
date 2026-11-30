@@ -14,6 +14,9 @@ export function SiteHeader() {
           <Link href="/" className="transition-colors hover:text-foreground">
             Shop
           </Link>
+          <Link href="/rewards" className="transition-colors hover:text-foreground">
+            Rewards
+          </Link>
         </nav>
         <div className="ml-auto flex items-center gap-3">
           <HeaderBalanceSlot />
