@@ -54,7 +54,7 @@ create table public.octap_ops (
   order_id             uuid references public.orders (id) on delete set null,
   member_id            text not null,
   kind                 text not null
-    check (kind in ('earn', 'redeem_reserve', 'redeem_finalize', 'reverse', 'voucher_claim', 'voucher_use')),
+    check (kind in ('earn', 'redeem_reserve', 'redeem_finalize', 'reverse', 'voucher_claim', 'voucher_use', 'verify_customer')),
   idempotency_key      text not null unique,
   -- match keys copied from the SDK response, so webhooks can find their op
   transaction_id       text,
