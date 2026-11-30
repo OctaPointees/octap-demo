@@ -11,7 +11,8 @@ export type OctapOpKind =
   | "redeem_finalize"
   | "reverse"
   | "voucher_claim"
-  | "voucher_use";
+  | "voucher_use"
+  | "verify_customer";
 
 /** `octap_ops.status`: loyalty transaction statuses plus voucher ownership statuses. */
 export type OctapOpStatus =
@@ -73,6 +74,7 @@ function str(value: unknown): string | null {
  * Pulls the keys webhooks match on out of an SDK response (@octap/contracts 0.2.1):
  * - earn / reserve / finalize: `transactionId`, `status` (LoyaltyTxStatus)
  * - reverse: `reversalTransactionId` (no status field; success means CONFIRMED)
+ * - verify_customer: no status field; success means CONFIRMED
  * - claim / grant / prepare / finalize use: `voucherOwnershipId`, `status`
  *   (VoucherOwnershipStatus), and on claims an optional `transactionId`
  */
@@ -82,7 +84,7 @@ export function extractMatchKeys(kind: OctapOpKind, response: unknown): MatchKey
   const ownershipId = str(r.voucherOwnershipId) ?? str(r.ownershipId);
   const rawStatus = str(r.status);
   let status: OctapOpStatus | null = rawStatus && OP_STATUSES.has(rawStatus) ? (rawStatus as OctapOpStatus) : null;
-  if (!status && kind === "reverse") status = "CONFIRMED";
+  if (!status && (kind === "reverse" || kind === "verify_customer")) status = "CONFIRMED";
   return { transaction_id: transactionId, voucher_ownership_id: ownershipId, status };
 }
 
@@ -200,4 +202,36 @@ export async function recordOp<T>(
     if (error) console.error(`recordOp: could not save failure for op ${op.id}`, error.message);
     throw callError;
   }
+}
+
+/**
+ * Records a call that already finished, for calls whose member is only known from
+ * the response (such as `verifyCustomer`). Inserts once per `idempotencyKey`, so a
+ * repeat with the same key changes nothing. Never put tokens or secrets in
+ * `request`. A logging failure is reported but never thrown.
+ */
+export async function recordCompletedOp(
+  kind: OctapOpKind,
+  idempotencyKey: string,
+  request: unknown,
+  response: unknown,
+  context: OctapOpContext,
+): Promise<void> {
+  const { status, ...keys } = extractMatchKeys(kind, response);
+  const { error } = await getSupabaseAdmin()
+    .from("octap_ops")
+    .upsert(
+      {
+        kind,
+        idempotency_key: idempotencyKey,
+        member_id: context.memberId,
+        order_id: context.orderId ?? null,
+        request: request ?? {},
+        response: response ?? null,
+        status: status ?? "CONFIRMED",
+        ...keys,
+      },
+      { onConflict: "idempotency_key", ignoreDuplicates: true },
+    );
+  if (error) console.error(`recordCompletedOp: could not write ${kind} op`, error.message);
 }
