@@ -8,6 +8,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { useMember } from "@/components/auth/member-provider";
 import { EarnNotice } from "@/components/orders/earn-notice";
 import { OrderTimeline } from "@/components/orders/order-timeline";
+import { RefundButton } from "@/components/orders/refund-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -249,6 +250,8 @@ function SignedInOrder({ orderId }: { orderId: string }) {
           <EarnNotice earn={order.earn} retrying={retrying} onRetry={() => void retryEarn()} />
         </CardContent>
       </Card>
+
+      <RefundButton orderId={order.id} status={order.status} onRefunded={load} />
     </div>
   );
 }
