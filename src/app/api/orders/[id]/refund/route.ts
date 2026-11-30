@@ -13,7 +13,10 @@ export interface RefundResponse {
   status: "refunded";
   /** True when the order was already refunded and nothing new happened. */
   alreadyRefunded: boolean;
+  /** The earn's reversal; null when the order had no earn (paid fully with points). */
   reversal: ReverseTransactionResponse | null;
+  /** The reversal that gave back the points spent at checkout, if any were. */
+  redemptionReversal: ReverseTransactionResponse | null;
 }
 
 type RefundErrorCode =
@@ -56,11 +59,50 @@ function reversalRefusal(error: OctaApiError): Response | null {
   return null;
 }
 
+type ReversalOutcome = { ok: true; response: ReverseTransactionResponse } | { ok: false; response: Response };
+
 /**
- * Refunds a whole paid order: reverses the points its earn added, then marks the
- * order `refunded`. The key is derived from the order (`refund-<orderId>`), so a
- * second refund replays the first reversal instead of reversing twice. An unknown
- * outcome is retried with the same key, never a new one.
+ * Reverses one transaction under `key`. A retry with the same key replays the first
+ * reversal, so a refund that stopped halfway is safe to run again.
+ */
+async function reverseOnce(transactionId: string, key: string, memberId: string, orderId: string): Promise<ReversalOutcome> {
+  const request = { transactionId, idempotencyKey: key, reason: "Order refunded" };
+  try {
+    const response = await recordOp("reverse", key, request, () => getOctapClient().reverseTransaction(request), {
+      memberId,
+      orderId,
+    });
+    return { ok: true, response };
+  } catch (error) {
+    if (error instanceof OctaApiError) {
+      const refusal = reversalRefusal(error);
+      if (refusal) return { ok: false, response: refusal };
+    }
+    // network, aborted, 429 and 5xx: the reversal may or may not have happened
+    if (error instanceof OctaSdkError && !isDefiniteFailure(error)) {
+      return {
+        ok: false,
+        response: fail(
+          502,
+          "outcome_unknown",
+          "We could not confirm the refund. Try again: retrying is safe and never refunds twice.",
+        ),
+      };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Refunds a whole paid order, then marks it `refunded`:
+ * 1. Reverses the points its earn added, under `refund-<orderId>`. A refusal or an
+ *    unknown outcome stops here, so the customer never gets spent points back while
+ *    keeping earned points they can no longer return.
+ * 2. Then gives back the points the customer spent on it at checkout (OCT-389), under
+ *    `refund-redeem-<orderId>`. An order paid fully with points has no earn and goes
+ *    straight to this step.
+ * Both keys come from the order, so a second refund replays the first reversals
+ * instead of reversing twice. An unknown outcome is retried with the same key, never a new one.
  */
 export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/refund">) {
   try {
@@ -71,7 +113,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
     // Only the owning member may see the order; anyone else gets the same 404.
     const { data: order, error: orderError } = await db
       .from("orders")
-      .select("id, member_id, status")
+      .select("id, member_id, status, total_paid_minor")
       .eq("id", orderId)
       .eq("member_id", memberId)
       .maybeSingle();
@@ -79,7 +121,13 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
     if (!order) return fail(404, "not_found", "Order not found.");
 
     if (order.status === "refunded") {
-      const body: RefundResponse = { orderId, status: "refunded", alreadyRefunded: true, reversal: null };
+      const body: RefundResponse = {
+        orderId,
+        status: "refunded",
+        alreadyRefunded: true,
+        reversal: null,
+        redemptionReversal: null,
+      };
       return Response.json(body);
     }
     if (order.status !== "paid") return fail(409, "not_refundable", "Only a paid order can be refunded.");
@@ -97,34 +145,39 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
       .limit(1)
       .maybeSingle();
     if (earnError) throw new Error(earnError.message);
-    if (!earn?.transaction_id) {
+
+    // The points spent at checkout: the reservation whose spend was confirmed.
+    const { data: redemption, error: redemptionError } = await db
+      .from("octap_ops")
+      .select("transaction_id")
+      .eq("kind", "redeem_reserve")
+      .eq("order_id", orderId)
+      .eq("member_id", memberId)
+      .eq("status", "CONFIRMED")
+      .not("transaction_id", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (redemptionError) throw new Error(redemptionError.message);
+
+    // Something was paid in money, so there is an earn to take back first.
+    const needsEarn = Number(order.total_paid_minor) > 0;
+    if ((needsEarn && !earn?.transaction_id) || (!earn?.transaction_id && !redemption?.transaction_id)) {
       return fail(409, "no_earn", "This order has no earned points to reverse yet. Try again in a moment.");
     }
 
-    const request = { transactionId: earn.transaction_id, idempotencyKey: `refund-${orderId}`, reason: "Order refunded" };
-    let reversal: ReverseTransactionResponse;
-    try {
-      reversal = await recordOp(
-        "reverse",
-        request.idempotencyKey,
-        request,
-        () => getOctapClient().reverseTransaction(request),
-        { memberId, orderId },
-      );
-    } catch (error) {
-      if (error instanceof OctaApiError) {
-        const refusal = reversalRefusal(error);
-        if (refusal) return refusal;
-      }
-      // network, aborted, 429 and 5xx: the reversal may or may not have happened
-      if (error instanceof OctaSdkError && !isDefiniteFailure(error)) {
-        return fail(
-          502,
-          "outcome_unknown",
-          "We could not confirm the refund. Try again: retrying is safe and never refunds twice.",
-        );
-      }
-      throw error;
+    let reversal: ReverseTransactionResponse | null = null;
+    if (earn?.transaction_id) {
+      const outcome = await reverseOnce(earn.transaction_id, `refund-${orderId}`, memberId, orderId);
+      if (!outcome.ok) return outcome.response;
+      reversal = outcome.response;
+    }
+
+    let redemptionReversal: ReverseTransactionResponse | null = null;
+    if (redemption?.transaction_id) {
+      const outcome = await reverseOnce(redemption.transaction_id, `refund-redeem-${orderId}`, memberId, orderId);
+      if (!outcome.ok) return outcome.response;
+      redemptionReversal = outcome.response;
     }
 
     // Guarded: only a paid order moves to refunded, so a concurrent refund cannot flip it twice.
@@ -135,7 +188,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
       .eq("status", "paid");
     if (updateError) throw new Error(updateError.message);
 
-    const body: RefundResponse = { orderId, status: "refunded", alreadyRefunded: false, reversal };
+    const body: RefundResponse = { orderId, status: "refunded", alreadyRefunded: false, reversal, redemptionReversal };
     return Response.json(body);
   } catch (error) {
     return customerErrorResponse(error);

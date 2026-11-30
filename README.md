@@ -80,6 +80,16 @@ RLS is on for every table. The server writes with the service role.
 4. `GET /api/orders/:id` brings the earn up to date: a pending earn is matched in the member's transactions until it is confirmed. A call whose outcome is unknown is looked up by its key, then retried with the same key.
 5. After a failed earn (422 budget, 402 license, or a chain failure), `POST /api/orders/:id/earn` tries again with a new key (`earn-<orderId>-2`, `-3`, ...). The order stays paid either way.
 
+### Redeem points at checkout
+
+Before paying, the customer can use points on a pending order. One point is worth `POINT_VALUE_MINOR` (a store setting; OctaP doesn't set it).
+
+1. `POST /api/orders/:id/redeem/reserve` with `{ points }`. The server works out the discount and calls `reservePosRedemption` under `redeem-<orderId>-<n>`. It keeps `n` while the hold is open and the amount is unchanged. It moves to the next `n` when Core released or refused the last hold, or when the amount changed and no finalize is in flight.
+2. The customer approves on their own device: `auth.signTransaction(transactionBytes)` from `@octap/browser-sdk`. The store's API key alone can never spend points. Cancelling spends nothing; Core frees an unsigned hold within 30 minutes.
+3. `POST /api/orders/:id/redeem/finalize` with `{ digest, signature }`. Only on success does one guarded update set `points_redeemed`, `discount_minor` and `total_paid_minor`.
+4. A finalize with no answer is "checking": the server reads Core's transaction until it settles. Payment and any new amount wait until then, so the total can't change after paying.
+5. A refund reverses the earn first (`refund-<orderId>`), then gives the spent points back (`refund-redeem-<orderId>`). If the earn can't be reversed, the refund stops before the second step.
+
 ### VNPay sandbox (`PAYMENT_PROVIDER=vnpay`)
 
 1. `pay` sends the browser to VNPay with a signed URL: HMAC-SHA512 over the sorted, form-encoded `vnp_*` query, `vnp_Amount = total_paid_minor × 100`, `vnp_TxnRef` = the order id without hyphens.

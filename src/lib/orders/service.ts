@@ -13,6 +13,7 @@ import type {
   OrderView,
   PayResponse,
 } from "@/lib/orders/types";
+import { assertNoRedemptionInFlight } from "@/lib/orders/redeem";
 import { getPaymentProvider } from "@/lib/payments";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
@@ -200,6 +201,9 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
   let order = await loadOrder(orderId, memberId);
   const provider = getPaymentProvider();
 
+  // a signed redemption still settling could change the total after payment
+  if (order.status === "pending") await assertNoRedemptionInFlight(order);
+
   if (order.status === "pending") {
     const { data, error } = await getSupabaseAdmin()
       .from("orders")
@@ -319,7 +323,7 @@ function isUnknownOutcome(op: OctapOpRow): boolean {
 }
 
 /** Looks a transaction up in the member's recent history (Core has no lookup by id or key). */
-async function findTransaction(
+export async function findTransaction(
   memberId: string,
   match: (tx: LoyaltyTransactionDto) => boolean,
 ): Promise<LoyaltyTransactionDto | null> {
@@ -338,7 +342,7 @@ async function findTransaction(
  * Copies what Core reports about an op's transaction onto the op. Core's own record
  * counts like a webhook (`status.ts`): the status only moves forward, and FAILED stays.
  */
-async function adoptTransaction(op: OctapOpRow, tx: LoyaltyTransactionDto): Promise<void> {
+export async function adoptTransaction(op: OctapOpRow, tx: LoyaltyTransactionDto): Promise<void> {
   const db = getSupabaseAdmin();
   if (op.transaction_id !== tx.id || op.response == null) {
     const patch: Record<string, unknown> = { transaction_id: tx.id };
@@ -481,7 +485,7 @@ function buildView(
   };
 }
 
-async function getOrderView(orderId: string): Promise<OrderView> {
+export async function getOrderView(orderId: string): Promise<OrderView> {
   const order = await reloadOrder(orderId);
   const [items, earn] = await Promise.all([loadItems(order.id), syncEarn(order)]);
   return buildView(order, items, earn.ops, earn.tx);
