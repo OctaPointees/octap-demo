@@ -45,6 +45,14 @@ export function getOctapServerEnv(): OctapServerEnv | null {
   };
 }
 
+/**
+ * The secret OctaP signs webhooks with (the console shows it once, on register or
+ * rotate). Read on its own: the webhook route needs no API key.
+ */
+export function getOctapWebhookSecret(): string | null {
+  return read("OCTAP_WEBHOOK_SECRET") ?? null;
+}
+
 /** Names of required server variables that are missing, for the config notice. */
 export function missingServerEnv(): string[] {
   const required = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OCTAP_API_URL", "OCTAP_API_KEY"];

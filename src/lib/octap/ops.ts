@@ -2,7 +2,10 @@ import "server-only";
 
 import { OctaApiError, OctaNetworkError, OctaRequestAbortedError } from "@octap/sdk";
 
+import { isOpStatus, statusGuard, type OctapOpStatus } from "@/lib/octap/status";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
+
+export type { OctapOpStatus } from "@/lib/octap/status";
 
 /** Every OctaP write the store makes, one value per `octap_ops.kind`. */
 export type OctapOpKind =
@@ -13,18 +16,6 @@ export type OctapOpKind =
   | "voucher_claim"
   | "voucher_use"
   | "verify_customer";
-
-/** `octap_ops.status`: loyalty transaction statuses plus voucher ownership statuses. */
-export type OctapOpStatus =
-  | "PENDING"
-  | "CONFIRMED"
-  | "FAILED"
-  | "REVERSED"
-  | "RESERVED"
-  | "AVAILABLE"
-  | "REDEEMED"
-  | "EXPIRED"
-  | "CANCELLED";
 
 export interface OctapOpContext {
   /** The OctaP memberId (organizationEndUserId) the call acts for. Required. */
@@ -47,18 +38,6 @@ export interface OctapOpRow {
   created_at: string;
   updated_at: string;
 }
-
-const OP_STATUSES = new Set<string>([
-  "PENDING",
-  "CONFIRMED",
-  "FAILED",
-  "REVERSED",
-  "RESERVED",
-  "AVAILABLE",
-  "REDEEMED",
-  "EXPIRED",
-  "CANCELLED",
-]);
 
 interface MatchKeys {
   transaction_id: string | null;
@@ -83,7 +62,7 @@ export function extractMatchKeys(kind: OctapOpKind, response: unknown): MatchKey
   const transactionId = str(r.transactionId) ?? str(r.reversalTransactionId);
   const ownershipId = str(r.voucherOwnershipId) ?? str(r.ownershipId);
   const rawStatus = str(r.status);
-  let status: OctapOpStatus | null = rawStatus && OP_STATUSES.has(rawStatus) ? (rawStatus as OctapOpStatus) : null;
+  let status: OctapOpStatus | null = isOpStatus(rawStatus) ? rawStatus : null;
   if (!status && (kind === "reverse" || kind === "verify_customer")) status = "CONFIRMED";
   return { transaction_id: transactionId, voucher_ownership_id: ownershipId, status };
 }
@@ -104,9 +83,6 @@ export function serializeOctapError(error: unknown): Record<string, unknown> {
   if (error instanceof Error) return { type: "unknown", name: error.name, message: error.message };
   return { type: "unknown", message: String(error) };
 }
-
-/** Statuses whose outcome is still open. Every other status is settled. */
-const OPEN_STATUSES: OctapOpStatus[] = ["PENDING", "RESERVED"];
 
 /**
  * True only when Core definitely rejected the call, so nothing happened: a 4xx
@@ -129,9 +105,11 @@ export function isDefiniteFailure(error: unknown): boolean {
  *    row as it is: its status and error are not reset.
  * 2. Runs `call()`. Pass the same `idempotencyKey` to the SDK inside it.
  * 3. On success, saves the response and its match keys (transactionId,
- *    voucherOwnershipId). The status changes only while the row is still open
- *    (PENDING/RESERVED), or when the new status is itself settled. A settled row
- *    never goes back to PENDING or RESERVED.
+ *    voucherOwnershipId). The status moves only forward, along the pairs in
+ *    `@/lib/octap/status` (the webhook route follows the same pairs), so a
+ *    same-key retry never undoes a newer status such as a webhook's REVERSED.
+ *    The one way back from FAILED: a same-key retry that succeeds (CONFIRMED,
+ *    AVAILABLE or REDEEMED), since FAILED means that earlier attempt did nothing.
  * 4. On error, only a definite rejection (a 4xx `OctaApiError`, except 409 and
  *    429; see `isDefiniteFailure`) marks an open row FAILED. Network, aborted,
  *    409, 429 and 5xx errors have an unknown or still-live outcome, so the row
@@ -172,8 +150,8 @@ export async function recordOp<T>(
     .single();
   if (selectError) throw new Error(`recordOp: could not read octap_ops: ${selectError.message}`);
 
-  // rows whose outcome is still open; settled rows are never moved back
-  const openFilter = `status.is.null,status.in.(${OPEN_STATUSES.join(",")})`;
+  // rows whose outcome is still open (the ones that may become FAILED)
+  const openFilter = statusGuard("FAILED", "call");
 
   try {
     const result = await call();
@@ -186,9 +164,8 @@ export async function recordOp<T>(
     if (saved.error) console.error(`recordOp: could not save response for op ${op.id}`, saved.error.message);
 
     if (status) {
-      // A settled status may replace anything; an open one only replaces an open one.
-      const update = db.from("octap_ops").update({ status }).eq("id", op.id);
-      const { error } = await (OPEN_STATUSES.includes(status) ? update.or(openFilter) : update);
+      // only forward: the guard runs inside the UPDATE, so a racing webhook is never undone
+      const { error } = await db.from("octap_ops").update({ status }).eq("id", op.id).or(statusGuard(status, "call"));
       if (error) console.error(`recordOp: could not save status for op ${op.id}`, error.message);
     }
     return result;
