@@ -203,7 +203,8 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
   if (order.status === "pending") {
     const { data, error } = await getSupabaseAdmin()
       .from("orders")
-      .update({ status: "awaiting_payment", payment_provider: provider.name })
+      // nothing to collect (points cover the total): no provider is involved
+      .update({ status: "awaiting_payment", payment_provider: order.total_paid_minor > 0 ? provider.name : "none" })
       .eq("id", order.id)
       .eq("status", "pending")
       .select(ORDER_COLUMNS)
@@ -217,7 +218,10 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
   }
 
   let redirectUrl: string | null = null;
-  if (order.status === "awaiting_payment") {
+  if (order.status === "awaiting_payment" && order.total_paid_minor <= 0) {
+    // A 0đ order never goes to a provider (VNPay refuses a zero amount): it is paid as it is.
+    await markPaidAndEarn(order.id);
+  } else if (order.status === "awaiting_payment") {
     const started = await provider.start({
       id: order.id,
       amountMinor: order.total_paid_minor,
