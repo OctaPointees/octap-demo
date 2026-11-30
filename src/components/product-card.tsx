@@ -1,10 +1,11 @@
 import Image from "next/image";
 
+import { AddToCartButton } from "@/components/cart/add-to-cart-button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatVnd } from "@/lib/money";
 import type { Product } from "@/lib/products";
 
-/** One product tile. Checkout (OCT-387) adds the add-to-cart action in the footer. */
+/** One product tile, with its add-to-cart action. There is no separate product page. */
 export function ProductCard({ product }: { product: Product }) {
   return (
     <Card className="overflow-hidden pt-0" data-product-id={product.id}>
@@ -23,8 +24,14 @@ export function ProductCard({ product }: { product: Product }) {
         <CardDescription className="line-clamp-2">{product.description}</CardDescription>
       </CardHeader>
       <CardContent className="mt-auto" />
-      <CardFooter className="justify-between">
+      <CardFooter className="justify-between gap-2">
         <span className="font-medium tabular-nums">{formatVnd(product.price_minor)}</span>
+        <AddToCartButton
+          productId={product.id}
+          name={product.name}
+          priceMinor={product.price_minor}
+          imageUrl={product.image_url}
+        />
       </CardFooter>
     </Card>
   );
