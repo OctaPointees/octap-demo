@@ -2,7 +2,7 @@
 
 This script covers **WF-02** (earn points, redeem points at checkout) and the **customer side of WF-03** (claim and use a voucher) from the signed Review 2 commitment (BM04). The store calls OctaP only through the public API and SDKs. The **SDK Inspector** drawer stays open the whole time: it is what the audience watches.
 
-> **Status:** steps 1–3, 5, 6 and the exception cases 7a, 7c and 7d match the merged code (OCT-385, 386, 387, 390, 391). Steps marked *(pending OCT-xxx)* follow that ticket's spec, not shipped code: refresh them once it merges, then do the two rehearsals (see the end).
+> **Status:** steps 1–3, 5, 6 and the exception cases 7a, 7c and 7d match the merged code (OCT-385 to OCT-388, OCT-390, OCT-391). Steps marked *(pending OCT-xxx)* follow that ticket's spec, not shipped code: refresh them once it merges, then do the two rehearsals (see the end).
 
 ## Before the demo
 
@@ -16,7 +16,8 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 - [ ] Open the deployed store in a fresh browser window, at 100% zoom with no extensions in view.
 - [ ] Open a second tab on `/account` for the voucher reuse case (7c). Sign in there too, since the session is per tab.
 - [ ] Sign in once, so Google doesn't ask for consent on stage. Then sign out again.
-- [ ] Have the VNPay sandbox test card at hand (number, name, date, OTP from the VNPay sandbox docs).
+- [ ] Have the VNPay sandbox test card at hand: its bank, number, cardholder name, issue date and OTP, from VNPay's sandbox test-card page. Pay one order with it during setup.
+- [ ] Check that the deployed store runs with `PAYMENT_PROVIDER=vnpay`, and that the VNPay merchant's IPN URL points at the deployed `/api/payments/vnpay/ipn`.
 - [ ] Have the backup video open in another window, in case testnet or VNPay is down.
 
 **What to say once, at the start:** "Everything on the right is the store's own log of its OctaP calls. A call starts **PENDING**. OctaP then confirms it on Sui and tells the store by **webhook**, and the row turns **CONFIRMED** without a page reload."
@@ -59,21 +60,23 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 2. Open the cart in the header and click **Checkout**.
 3. Click **Place order**. The store opens the order page.
 4. Click **Pay 658.000 ₫** (the label shows the total).
-   - With `PAYMENT_PROVIDER=mock`, the order is paid at once.
-   - With `PAYMENT_PROVIDER=vnpay` *(pending OCT-388)*:
-     1. Pay with the sandbox test card on VNPay's page.
-     2. Enter the OTP.
-     3. VNPay sends you back to the order page.
+   - With `PAYMENT_PROVIDER=vnpay` (the demo setting):
+     1. The browser goes to VNPay's sandbox page. The order shows **Payment in progress** meanwhile.
+     2. Pay with the sandbox test card and enter its OTP.
+     3. VNPay sends you back to **Payment received**: "Your order is confirmed once VNPay notifies the store, and your points are earned then."
+     4. Click **View your order**, then reopen **SDK Inspector**, which closes on the page change.
+   - With `PAYMENT_PROVIDER=mock` (the fallback), the order is paid at once and you stay on the order page.
 
 **The store shows:**
 - the order page's **Progress** card: **Order placed → Paid → Points pending**, with "About N points" under it.
+- With VNPay, **Paid** appears only once VNPay's IPN has reached the store, usually within a few seconds.
 
 **The Inspector shows:**
 - `earnPoints` · key `earn-<orderId>` · **PENDING**;
 - under it, the webhook `credits.earned`.
 
 **Say:**
-- "The store earns only once the payment is confirmed. With VNPay, that's the server-to-server IPN, not the page the browser returns to."
+- "The store earns only once the payment is confirmed. With VNPay, that's the signed server-to-server IPN. The return page only shows the result: anyone can open that URL, so it never pays or earns."
 - "The earn is on the amount actually paid."
 - "Prices come from the store's database. A price sent by the browser is ignored."
 
@@ -100,7 +103,8 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 1. Add a product and check out.
 2. Move the **Use points** slider. It is capped by the confirmed balance and by the order total.
 3. Confirm, then approve the spend in the signing prompt.
-4. Pay the rest.
+4. Pay the rest through VNPay, as in step 2.
+   - If the points cover the whole total, the store skips VNPay and marks the order paid at once (OCT-388 behaviour), with no earn.
 
 **The store shows:**
 - the order shows the discount and the reduced amount to pay.
@@ -183,6 +187,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 **Expected:**
 - **The store shows:** the order is **Paid** once.
 - **The Inspector shows:** exactly **one** `earnPoints` row with key `earn-<orderId>`.
+- With VNPay, the page leaves for VNPay on the first click. The guard that matters there is on the IPN: VNPay may repeat it, and a repeat for a paid order earns nothing new.
 
 **Say:**
 - "Every OctaP write carries an idempotency key derived from the order. A retry returns the original result instead of earning twice."
@@ -247,7 +252,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 ## Rehearsals and backup video (TODO, OCT-393)
 
-- [ ] Refresh step 4 once OCT-389 merges, and the VNPay part of step 2 once OCT-388 merges.
+- [ ] Refresh step 4 once OCT-389 merges. That includes the 0 ₫ order, which skips VNPay and is marked paid directly. Also add the second `reverseTransaction` row (`refund-redeem-<orderId>`) to step 6 for an order paid with points.
 - [ ] Prepare the 422 rehearsal order for 7b, or the second organization if OCT-392 picks that.
 - [ ] Dry run 1 on the deployed URL, with no manual fixes. Note the timings.
 - [ ] Dry run 2 on the deployed URL, with no manual fixes.
