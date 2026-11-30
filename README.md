@@ -65,6 +65,8 @@ src/components/layout/*-slot.tsx    layout slots: header balance, header account
 - `octap_ops`: one row per OctaP write, with the request, response, error, and the match keys (`transaction_id`, `voucher_ownership_id`, `status`) that webhooks use to find their op.
 - `octap_webhook_events`: verified webhook events, holding the event data only (no headers, no signature).
 
+Schema changes go through the POC coordinator first, so parallel PRs don't conflict on `0001_init.sql`. After pulling one, run `npx supabase db reset`.
+
 RLS is on for every table. The server writes with the service role.
 
 ## Production notes

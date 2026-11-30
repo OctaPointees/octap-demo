@@ -103,16 +103,40 @@ export function serializeOctapError(error: unknown): Record<string, unknown> {
   return { type: "unknown", message: String(error) };
 }
 
+/** Statuses whose outcome is still open. Every other status is settled. */
+const OPEN_STATUSES: OctapOpStatus[] = ["PENDING", "RESERVED"];
+
+/**
+ * True only when Core definitely rejected the call, so nothing happened: a 4xx
+ * `OctaApiError` other than 409 and 429.
+ * - 409 can mean an earlier op under this key, or a hold still resolving on-chain, is live.
+ * - 429 means retry later.
+ */
+export function isDefiniteFailure(error: unknown): boolean {
+  if (!(error instanceof OctaApiError)) return false;
+  const code = error.statusCode;
+  return code >= 400 && code < 500 && code !== 409 && code !== 429;
+}
+
 /**
  * Runs one OctaP write and records it in `octap_ops` (the Inspector and webhook
  * matching read from there).
  *
- * 1. Upserts a PENDING row keyed by `idempotencyKey` before the call, so a crash
- *    mid-call still leaves a trace. A retry with the same key reuses the row.
+ * 1. Inserts a PENDING row keyed by `idempotencyKey` before the call, so a crash
+ *    mid-call still leaves a trace. A retry with the same key reuses the existing
+ *    row as it is: its status and error are not reset.
  * 2. Runs `call()`. Pass the same `idempotencyKey` to the SDK inside it.
- * 3. Saves the response plus its match keys (transactionId, voucherOwnershipId,
- *    status), or on failure status FAILED plus the serialized error, then
- *    returns the result or rethrows the original error.
+ * 3. On success, saves the response and its match keys (transactionId,
+ *    voucherOwnershipId). The status changes only while the row is still open
+ *    (PENDING/RESERVED), or when the new status is itself settled. A settled row
+ *    never goes back to PENDING or RESERVED.
+ * 4. On error, only a definite rejection (a 4xx `OctaApiError`, except 409 and
+ *    429; see `isDefiniteFailure`) marks an open row FAILED. Network, aborted,
+ *    409, 429 and 5xx errors have an unknown or still-live outcome, so the row
+ *    stays open with the error stored. Retry those with the SAME key. Callers
+ *    decide when to use a new key from `error.statusCode` and the message (for
+ *    example, voucher use's "prepare again" 409). The original error is then
+ *    rethrown. A settled row is never touched.
  *
  * @example
  *   const earned = await recordOp("earn", key, req, () => client.earnPoints(req), { memberId, orderId });
@@ -126,39 +150,53 @@ export async function recordOp<T>(
 ): Promise<T> {
   const db = getSupabaseAdmin();
 
-  const { data: op, error: insertError } = await db
-    .from("octap_ops")
-    .upsert(
-      {
-        kind,
-        idempotency_key: idempotencyKey,
-        member_id: context.memberId,
-        order_id: context.orderId ?? null,
-        request: request ?? {},
-        status: "PENDING",
-        error: null,
-      },
-      { onConflict: "idempotency_key" },
-    )
-    .select("id")
-    .single();
+  const { error: insertError } = await db.from("octap_ops").upsert(
+    {
+      kind,
+      idempotency_key: idempotencyKey,
+      member_id: context.memberId,
+      order_id: context.orderId ?? null,
+      request: request ?? {},
+      status: "PENDING",
+    },
+    { onConflict: "idempotency_key", ignoreDuplicates: true },
+  );
   if (insertError) throw new Error(`recordOp: could not write octap_ops: ${insertError.message}`);
+
+  const { data: op, error: selectError } = await db
+    .from("octap_ops")
+    .select("id")
+    .eq("idempotency_key", idempotencyKey)
+    .single();
+  if (selectError) throw new Error(`recordOp: could not read octap_ops: ${selectError.message}`);
+
+  // rows whose outcome is still open; settled rows are never moved back
+  const openFilter = `status.is.null,status.in.(${OPEN_STATUSES.join(",")})`;
 
   try {
     const result = await call();
     const { status, ...keys } = extractMatchKeys(kind, result);
-    const { error } = await db
+
+    const saved = await db
       .from("octap_ops")
-      // a response without a known status keeps the row PENDING
-      .update({ response: result ?? null, error: null, ...keys, ...(status ? { status } : {}) })
+      .update({ response: result ?? null, error: null, ...keys })
       .eq("id", op.id);
-    if (error) console.error(`recordOp: could not save response for op ${op.id}`, error.message);
+    if (saved.error) console.error(`recordOp: could not save response for op ${op.id}`, saved.error.message);
+
+    if (status) {
+      // A settled status may replace anything; an open one only replaces an open one.
+      const update = db.from("octap_ops").update({ status }).eq("id", op.id);
+      const { error } = await (OPEN_STATUSES.includes(status) ? update.or(openFilter) : update);
+      if (error) console.error(`recordOp: could not save status for op ${op.id}`, error.message);
+    }
     return result;
   } catch (callError) {
+    const definite = isDefiniteFailure(callError);
     const { error } = await db
       .from("octap_ops")
-      .update({ status: "FAILED", error: serializeOctapError(callError) })
-      .eq("id", op.id);
+      .update({ error: serializeOctapError(callError), ...(definite ? { status: "FAILED" as const } : {}) })
+      .eq("id", op.id)
+      .or(openFilter);
     if (error) console.error(`recordOp: could not save failure for op ${op.id}`, error.message);
     throw callError;
   }
