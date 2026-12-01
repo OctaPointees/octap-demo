@@ -55,6 +55,10 @@ export function RedeemPanel({ orderId, onApplied, onBusyChange }: RedeemPanelPro
 
   const busy = step.kind !== "choose";
   useEffect(() => onBusyChange(busy || quote?.state === "checking"), [busy, quote?.state, onBusyChange]);
+  // The order page unmounts this panel as soon as a discount is applied, in the same render that
+  // ends the signing step, so the effect above never reports the panel idle. Report it on unmount,
+  // or Pay stays disabled until a reload.
+  useEffect(() => () => onBusyChange(false), [onBusyChange]);
 
   const fetchQuote = useCallback(
     (isActive: () => boolean = () => true) =>
