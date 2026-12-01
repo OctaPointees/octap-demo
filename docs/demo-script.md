@@ -157,7 +157,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 **Say:**
 - "The voucher is an object the customer owns on Sui."
 - "Spending points and using the voucher are both signed by the customer, and the chain marks it used. Each voucher works once."
-- "The store applies the benefit when OctaP's `voucher.redeemed` webhook arrives."
+- "OctaP marks the voucher used on Sui and tells the store with the `voucher.redeemed` webhook. Applying the benefit to an order is the store's job: this POC marks it used but doesn't discount an order yet (see the README's production notes)."
 
 ## 6. Refund an order (6:30–7:30)
 
@@ -208,8 +208,12 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 ### 7b. Budget exhausted (422)
 
-**Default setup:** a rehearsal order whose earn already failed with 422. Open its order page from `/account`. This needs no live budget change, so it can't break the rest of the demo.
-- **Alternative:** the same flow on a second, nearly empty demo organization (OCT-392 decides).
+**Setup (decided in OCT-392):** a rehearsal order whose earn already failed with 422, kept for the demo. It needs no live budget change, so it can't break the rest of the demo.
+1. Provision the demo program with a **small budget**, smaller than one large order's points (for example 20,000 points at an earn rate of 5%).
+2. In a rehearsal, pay a large order (for example ten Indigo Denim Jackets). Its earn fails with 422. Keep its URL: the store has no order history, so the order page is reached by `/orders/<id>`.
+3. The Owner then requests a **budget top-up** in the console and a System Admin approves it, so the rest of the demo has points to earn.
+   - Do this before the demo account's first earn (see "Before the demo"): with the small budget, that earn would fail too.
+- A second, nearly empty organization works too, but it needs a second deployment of the store with that organization's variables.
 
 **Expected:**
 - **The store shows:**
