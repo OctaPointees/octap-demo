@@ -36,12 +36,15 @@ export function getOctapServerEnv(): OctapServerEnv | null {
   const apiUrl = read("NEXT_PUBLIC_OCTAP_API_URL");
   const apiKey = read("OCTAP_API_KEY");
   if (!apiKey) return null;
-  const pointValue = Number(read("POINT_VALUE_MINOR") ?? "1000");
+  // One point is worth one đồng by default, so the points a customer holds read as the đồng they
+  // can spend. Set it together with the program's earn rate: at 1 đồng a point, an earn rate of 5%
+  // gives back 5% of what the customer paid.
+  const pointValue = Number(read("POINT_VALUE_MINOR") ?? "1");
   return {
     apiUrl,
     apiKey,
     webhookSecret: read("OCTAP_WEBHOOK_SECRET"),
-    pointValueMinor: Number.isFinite(pointValue) && pointValue > 0 ? pointValue : 1000,
+    pointValueMinor: Number.isFinite(pointValue) && pointValue > 0 ? pointValue : 1,
     campaignId: read("OCTAP_CAMPAIGN_ID"),
   };
 }
