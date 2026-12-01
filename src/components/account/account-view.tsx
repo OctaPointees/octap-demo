@@ -4,7 +4,7 @@ import type { LoyaltyTransactionDto } from "@octap/sdk";
 import { RefreshCw } from "lucide-react";
 
 import { useAuth } from "@/components/auth/auth-provider";
-import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
+import { SignInButton } from "@/components/auth/sign-in-button";
 import { useMember } from "@/components/auth/member-provider";
 import { MyVouchers } from "@/components/rewards/my-vouchers";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -58,7 +58,7 @@ export function AccountView() {
           <CardDescription>One Google account, no store password. Your OctaP membership is your account.</CardDescription>
         </CardHeader>
         <CardContent>
-          <GoogleSignInButton />
+          <SignInButton size="default" />
         </CardContent>
       </Card>
     );

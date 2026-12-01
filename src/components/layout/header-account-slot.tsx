@@ -3,13 +3,13 @@
 import { LogOut, UserRound } from "lucide-react";
 import Link from "next/link";
 
-import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
+import { SignInButton } from "@/components/auth/sign-in-button";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /**
- * SLOT: header account controls (OCT-385): the OctaP Google sign-in button, or the
+ * SLOT: header account controls (OCT-385): the OctaP sign-in button, or the
  * account link and sign-out once a customer is signed in.
  */
 export function HeaderAccountSlot() {
@@ -25,7 +25,7 @@ export function HeaderAccountSlot() {
             Session expired, sign in again
           </span>
         )}
-        <GoogleSignInButton />
+        <SignInButton />
       </div>
     );
   }

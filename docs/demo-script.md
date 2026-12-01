@@ -7,7 +7,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 ## Before the demo
 
 **At least one hour before**
-- [ ] Every item of OCT-392 is done on testnet: license, program, budget, API key, webhook endpoint, Google origins, VNPay sandbox merchant, and one ACTIVE **paid** voucher with `perMemberLimit` 1–2.
+- [ ] Every item of OCT-392 is done on testnet: license, program, budget, API key, webhook endpoint, sign-in origins, VNPay sandbox merchant, and one ACTIVE **paid** voucher with `perMemberLimit` 1–2.
 - [ ] The demo Google account has made **one confirmed earn**. Redeeming at checkout needs confirmed points and the on-chain account that the first earn opens.
 - [ ] The demo account holds **no** copy of the limited voucher yet, so the limit case (7d) starts from zero.
 - [ ] The 422 budget case (7b) has its setup ready. By default, that means a rehearsal order whose earn already failed with 422. See the note in that step.
@@ -15,7 +15,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 **Ten minutes before**
 - [ ] Open the deployed store in a fresh browser window, at 100% zoom with no extensions in view.
 - [ ] Open a second tab on `/account` for the voucher reuse case (7c). Sign in there too, since the session is per tab.
-- [ ] Sign in once, so Google doesn't ask for consent on stage. Then sign out again.
+- [ ] Sign in once, so Google doesn't ask for consent on stage, and allow pop-ups for the store. Then sign out again.
 - [ ] Have the VNPay sandbox test card at hand: its bank, number, cardholder name, issue date and OTP, from VNPay's sandbox test-card page. Pay one order with it during setup.
 - [ ] Check that the deployed store runs with `PAYMENT_PROVIDER=vnpay`, and that the VNPay merchant's IPN URL points at the deployed `/api/payments/vnpay/ipn`.
 - [ ] Have the backup video open in another window, in case testnet or VNPay is down.
@@ -40,7 +40,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 **Click:**
 1. Click **SDK Inspector** at the bottom right. Leave the drawer open; the store stays clickable beside it.
-2. Click **Sign in with Google** in the header and choose the demo account.
+2. Click **Sign in** in the header. OctaP's sign-in page opens in a popup; choose the demo account.
 
 **The store shows:**
 - the points balance chip in the header;
@@ -50,7 +50,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 - `verifyCustomer` · **CONFIRMED**.
 
 **Say:**
-- "The store has no user table. Its server checks the Google token with `verifyCustomer`, and OctaP's `memberId` is the customer."
+- "The store has no user table. The page never sees a Google token: OctaP hands it a customer token for this store only, the server checks it with `verifyCustomer`, and OctaP's `memberId` is the customer."
 - "The API key never reaches the browser."
 
 ## 2. Buy and pay (0:45–2:00)
@@ -261,7 +261,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 - **A row stays PENDING for more than about 30 seconds:** the chain or the webhook is slow.
   - Keep going with the next step. The row will turn when the webhook arrives, or the order page's own check will catch it.
   - If it still hasn't turned by the wrap-up, show it in the backup video.
-- **Sign-in fails:** check that the deployed origin is allowed on OctaP's Google client (OCT-392). Switch to the backup video.
+- **Sign-in fails:** a 403 means the deployed origin is missing from the organization's sign-in origins (OCT-392); `popup-blocked` means the browser blocked the popup. Switch to the backup video.
 - **VNPay is down:** switch to `PAYMENT_PROVIDER=mock` (a redeploy) or use the backup video. The OctaP side of the demo is the same.
 
 ## Rehearsals and backup video (TODO, OCT-393)

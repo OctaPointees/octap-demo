@@ -21,10 +21,8 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
       NEXT_PUBLIC_OCTAP_API_URL: https://octap.example.invalid
       NEXT_PUBLIC_OCTAP_ORG_ID: ci-org
-      NEXT_PUBLIC_OCTAP_GOOGLE_CLIENT_ID: ci-google-client
       SUPABASE_URL: http://127.0.0.1:54321
       SUPABASE_SERVICE_ROLE_KEY: ci-dummy
-      OCTAP_API_URL: https://octap.example.invalid
       OCTAP_API_KEY: ci-dummy
       OCTAP_WEBHOOK_SECRET: ci-dummy
       POINT_VALUE_MINOR: "1000"

@@ -4,7 +4,7 @@ A fictional clothing store that integrates OctaP loyalty through the public API 
 
 - **App:** Next.js (App Router, TypeScript), Tailwind v4, shadcn/ui and Kokonut UI.
 - **Database:** Supabase Postgres, used only as a database (no Supabase Auth or Realtime).
-- **OctaP:** `@octap/sdk` on the server holds the API key. `@octap/browser-sdk` in the browser handles Google sign-in. The OctaP `memberId` is the customer's identity, so the store has no user table.
+- **OctaP:** `@octap/sdk` on the server holds the API key. `@octap/browser-sdk` in the browser signs the customer in on OctaP's own page, in a popup. The OctaP `memberId` is the customer's identity, so the store has no user table.
 
 ## Run locally
 
@@ -21,7 +21,7 @@ npm run dev                   # http://localhost:3000
 In `.env.local`:
 
 - Set `SUPABASE_URL` to `API_URL` (default `http://127.0.0.1:54321`), and `SUPABASE_SERVICE_ROLE_KEY` to `SERVICE_ROLE_KEY`.
-- Set the `OCTAP_*` and `NEXT_PUBLIC_OCTAP_*` values for your OctaP organization (API URL, org ID, Google client ID, API key, webhook secret).
+- Set the `OCTAP_*` and `NEXT_PUBLIC_OCTAP_*` values for your OctaP organization (org ID, API key, webhook secret; plus the API URL unless you use the default `https://api.octap.biz`). Add `http://localhost:3000` to the organization's sign-in origins, or Core refuses the sign-in popup with 403.
 
 The home page lists the 8 seeded products from Supabase. Any variable that is missing shows up in a "Configure .env" notice. The app does not crash.
 
@@ -111,7 +111,7 @@ This is a POC. A real store would close these gaps first:
   - A real store keeps its own `user_id ↔ member_id` table, because OctaP has no field for a merchant's user ID.
   - It would use that table for addresses, support and order history that outlives a loyalty account.
 - **The session is kept in `sessionStorage`.**
-  - `@octap/browser-sdk` runs with `persistence: 'session'`, so closing the tab signs the customer out. Every server call re-checks the id_token with `verifyCustomer`.
+  - `@octap/browser-sdk` runs with `persistence: 'session'`, so closing the tab signs the customer out. Every server call re-checks the customer token (bound to this organization, valid up to an hour) with `verifyCustomer`.
   - A real store would usually keep its own server session, issued once the token is verified, rather than send the OctaP token on every request.
 - **Payment runs in the VNPay sandbox only.**
   - No real money moves. The mock provider (`PAYMENT_PROVIDER=mock`) is kept as a fallback.
@@ -125,9 +125,8 @@ The OctaP and VNPay side of this list is OCT-392, which the Owner and System Adm
 
 | Variable | Where it comes from |
 | --- | --- |
-| `NEXT_PUBLIC_OCTAP_API_URL`, `OCTAP_API_URL` | OctaP Core testnet API URL |
+| `NEXT_PUBLIC_OCTAP_API_URL` | OctaP Core testnet API URL, read by the browser and the server. Leave empty only for `https://api.octap.biz`. |
 | `NEXT_PUBLIC_OCTAP_ORG_ID` | the demo organization's ID |
-| `NEXT_PUBLIC_OCTAP_GOOGLE_CLIENT_ID` | OctaP's Google client. The Vercel URL must be an allowed origin on it. |
 | `OCTAP_API_KEY` | an API key with `read` and `write` scopes, created by the Owner in the console |
 | `OCTAP_WEBHOOK_SECRET` | shown once when the Owner registers `https://<vercel-url>/api/octap/webhook` in the console |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | the hosted Supabase project, with `supabase/migrations/0001_init.sql` and `seed.sql` applied |
@@ -139,6 +138,8 @@ The OctaP and VNPay side of this list is OCT-392, which the Owner and System Adm
 | `OCTAP_CAMPAIGN_ID` | optional: a live campaign that boosts earns |
 
 On testnet, the organization also needs everything else in OCT-392's checklist:
+- `https://<vercel-url>` in its sign-in origins (`PUT /v1/console/organizations/:id/sign-in-origins` as Owner or BD, until the console screen exists). Without it, Core refuses the sign-in popup with 403;
+- Core's `CUSTOMER_TOKEN_SIGNING_KEY` set, or customer sign-in and `verifyCustomer` answer 503;
 - a license covering earns, POS reserves and paid claims (otherwise 402);
 - a provisioned program;
 - an earn rate and issuance budget;
@@ -147,7 +148,6 @@ On testnet, the organization also needs everything else in OCT-392's checklist:
 
 ## TODO (OCT-393)
 
-- [ ] Bump `@octap/sdk` to 0.4.0 and `@octap/contracts` to 0.3.0 once octap-core PR #130 is merged and published, then commit the lockfile. This also brings `campaignId` on earns.
 - [ ] Deploy to Vercel with every variable above set.
 - [ ] Two full dry runs of `docs/demo-script.md` on the deployed URL, with no manual fixes.
 - [ ] Record the backup video of a full run.
