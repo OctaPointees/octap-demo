@@ -117,6 +117,12 @@ This is a POC. A real store would close these gaps first:
   - No real money moves. The mock provider (`PAYMENT_PROVIDER=mock`) is kept as a fallback.
   - A refund reverses the order's points in OctaP. It does not refund the money through VNPay.
 - **Secrets stay on the server.** `SUPABASE_SERVICE_ROLE_KEY`, `OCTAP_API_KEY`, `OCTAP_WEBHOOK_SECRET` and the VNPay hash secret are read only in `src/lib/env.ts`. No `NEXT_PUBLIC_` variable holds a secret.
+- **Using a voucher doesn't discount an order.** **Use** in My vouchers marks the voucher used on Sui, signed by the customer, and `voucher.redeemed` arrives, but no order is discounted. Core leaves applying the benefit to the merchant, and its use request carries no order reference, so a real store would apply the voucher at checkout and bind it to the order in its own database.
+- **The customer refunds their own order.** The refund route only checks that the customer is signed in. In a real store, staff refund after the goods come back; the customer only asks for a return. The store has no staff side.
+- **Buying needs an OctaP sign-in.** A real store lets guests buy, and signing in only earns points.
+- **An unpaid order can't be cancelled.** A `pending` order stays open; points held for it return on their own within 30 minutes.
+- **No order history and no receipts.** An old order is reached only by its URL (`/orders/<id>`), and no confirmation email is sent.
+- **Points and the earn rate are set together.** OctaP's earn rate decides how many points an order earns; `POINT_VALUE_MINOR` decides what a point is worth here. At the default of 1 đồng a point, an earn rate of 5% gives back 5%. Price vouchers in the same unit: a 20,000 ₫ voucher costs 20,000 points.
 - **The Inspector is a demo tool.** It shows the signed-in customer's own OctaP calls, redacted. A real store would not show its API log to customers.
 
 ## Deploy checklist (Vercel)
@@ -130,7 +136,7 @@ The OctaP and VNPay side of this list is OCT-392, which the Owner and System Adm
 | `OCTAP_API_KEY` | an API key with `read` and `write` scopes, created by the Owner in the console |
 | `OCTAP_WEBHOOK_SECRET` | shown once when the Owner registers `https://<vercel-url>/api/octap/webhook` in the console |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | the hosted Supabase project, with `supabase/migrations/0001_init.sql` and `seed.sql` applied |
-| `POINT_VALUE_MINOR` | store value of one point in đồng (default 1000) |
+| `POINT_VALUE_MINOR` | store value of one point in đồng (default 1). Set it with the program's earn rate: 1 đồng a point and an earn rate of 5% give back 5% of what the customer paid |
 | `PAYMENT_PROVIDER` | `vnpay` for the demo, `mock` as the fallback |
 | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | the VNPay sandbox merchant. Set its IPN URL to `https://<vercel-url>/api/payments/vnpay/ipn` in the merchant portal. |
 | `VNPAY_URL` | the sandbox payment URL (`https://sandbox.vnpayment.vn/paymentv2/vpcpay.html`) |
