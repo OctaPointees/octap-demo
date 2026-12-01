@@ -30,9 +30,8 @@ function getAuth(): OctapAuth | null {
   const env = getPublicOctapEnv();
   authSingleton = env
     ? createOctapAuth({
-        apiBaseUrl: env.apiUrl,
         organizationId: env.organizationId,
-        googleClientId: env.googleClientId,
+        ...(env.apiUrl ? { apiBaseUrl: env.apiUrl } : {}),
         persistence: "session",
       })
     : null;

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { EarnPointsRequest, EarnPointsResponse, LoyaltyTransactionDto } from "@octap/sdk";
 
+import { getOctapServerEnv } from "@/lib/env";
 import { recordOp, type OctapOpRow } from "@/lib/octap/ops";
 import { getOctapClient } from "@/lib/octap/server";
 import { canTransition, isOpStatus, statusGuard } from "@/lib/octap/status";
@@ -273,6 +274,9 @@ async function callEarn(order: OrderRow, key: string): Promise<void> {
     idempotencyKey: key,
     receiptReference: order.id,
   };
+  // An optional Owner campaign multiplies the earn. Core answers 422 if it is not live: never a silent base-rate earn.
+  const campaignId = getOctapServerEnv()?.campaignId;
+  if (campaignId) request.campaignId = campaignId;
   try {
     await recordOp<EarnPointsResponse>("earn", key, request, () => getOctapClient().earnPoints(request), {
       memberId: order.member_id,

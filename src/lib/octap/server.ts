@@ -6,7 +6,7 @@ import { getOctapServerEnv, NotConfiguredError } from "@/lib/env";
 
 let client: OctaPointClient | null = null;
 
-/** True when OCTAP_API_URL and OCTAP_API_KEY are set. */
+/** True when OCTAP_API_KEY is set. */
 export function isOctapConfigured(): boolean {
   return getOctapServerEnv() !== null;
 }
@@ -21,6 +21,9 @@ export function getOctapClient(): OctaPointClient {
   if (client) return client;
   const env = getOctapServerEnv();
   if (!env) throw new NotConfiguredError("octap");
-  client = new OctaPointClient({ baseUrl: env.apiUrl, credentials: { apiKey: env.apiKey } });
+  client = new OctaPointClient({
+    ...(env.apiUrl ? { baseUrl: env.apiUrl } : {}),
+    credentials: { apiKey: env.apiKey },
+  });
   return client;
 }

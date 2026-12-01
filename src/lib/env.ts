@@ -17,7 +17,8 @@ export interface SupabaseEnv {
 }
 
 export interface OctapServerEnv {
-  apiUrl: string;
+  /** OctaP Core URL, shared with the browser; unset means the SDK default, https://api.octap.biz. */
+  apiUrl: string | undefined;
   apiKey: string;
   webhookSecret: string | undefined;
   /** Store value of one point, in VND minor units. */
@@ -32,9 +33,9 @@ export function getSupabaseEnv(): SupabaseEnv | null {
 }
 
 export function getOctapServerEnv(): OctapServerEnv | null {
-  const apiUrl = read("OCTAP_API_URL");
+  const apiUrl = read("NEXT_PUBLIC_OCTAP_API_URL");
   const apiKey = read("OCTAP_API_KEY");
-  if (!apiUrl || !apiKey) return null;
+  if (!apiKey) return null;
   const pointValue = Number(read("POINT_VALUE_MINOR") ?? "1000");
   return {
     apiUrl,
@@ -86,7 +87,7 @@ export function getVnpayEnv(): VnpayEnv | null {
 
 /** Names of required server variables that are missing, for the config notice. */
 export function missingServerEnv(): string[] {
-  const required = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OCTAP_API_URL", "OCTAP_API_KEY"];
+  const required = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "NEXT_PUBLIC_OCTAP_ORG_ID", "OCTAP_API_KEY"];
   return required.filter((name) => !read(name));
 }
 
