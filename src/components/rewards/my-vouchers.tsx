@@ -2,11 +2,9 @@
 
 import { RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { useMyVouchers } from "@/components/rewards/rewards-client";
-import { UseVoucherDialog } from "@/components/rewards/use-voucher-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -35,7 +33,6 @@ function detail(v: MemberVoucher): string {
 export function MyVouchers() {
   const { status } = useAuth();
   const { vouchers, error, loading, reload } = useMyVouchers();
-  const [using, setUsing] = useState<MemberVoucher | null>(null);
 
   if (status !== "signed-in") return null;
 
@@ -82,8 +79,9 @@ export function MyVouchers() {
                   </div>
                   <Badge variant={STATUS[v.status].variant}>{STATUS[v.status].label}</Badge>
                   {v.status === "AVAILABLE" && (
-                    <Button size="sm" onClick={() => setUsing(v)}>
-                      Use
+                    // used on an order at checkout, where its discount is applied
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href="/">Use at checkout</Link>
                     </Button>
                   )}
                 </li>
@@ -92,7 +90,6 @@ export function MyVouchers() {
           </ul>
         )}
       </CardContent>
-      <UseVoucherDialog voucher={using} onOpenChange={(open) => !open && setUsing(null)} />
     </Card>
   );
 }

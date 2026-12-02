@@ -1,0 +1,17 @@
+import { requireMember } from "@/lib/octap/customer";
+import { noStore, voucherErrorResponse } from "@/lib/orders/http";
+import { getOrderVoucherQuote } from "@/lib/orders/voucher";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** The customer's vouchers that are ready to use, and what each takes off this order. */
+export async function GET(req: Request, ctx: RouteContext<"/api/orders/[id]/voucher">) {
+  try {
+    const member = await requireMember(req);
+    const { id } = await ctx.params;
+    return Response.json(await getOrderVoucherQuote(id, member.memberId), { headers: noStore });
+  } catch (error) {
+    return voucherErrorResponse(error);
+  }
+}

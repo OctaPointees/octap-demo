@@ -124,6 +124,11 @@ async function setOpStatus(op: OctapOpRow | undefined, status: "CONFIRMED" | "FA
   if (error) console.error(`Could not set op ${op.id} to ${status}`, error.message);
 }
 
+/** The goods total points can still pay for: the subtotal less a voucher used at checkout. */
+function goodsAfterVoucher(order: OrderRow): number {
+  return Math.max(0, order.subtotal_minor - order.voucher_discount_minor);
+}
+
 /**
  * Puts the reserved discount on the order: one guarded update, so it lands once, and
  * only on a pending order without a discount. Points and discount come from the
@@ -137,7 +142,8 @@ async function applyDiscount(order: OrderRow, reserve: OctapOpRow): Promise<void
       points_redeemed: pointsAmount,
       // VND has no minor unit, so the major-unit discountAmount is also discount_minor
       discount_minor: discountAmount,
-      total_paid_minor: Math.max(0, order.subtotal_minor - discountAmount),
+      // a voucher (applied first) has already taken its share of the goods
+      total_paid_minor: Math.max(0, goodsAfterVoucher(order) - discountAmount),
     })
     .eq("id", order.id)
     .eq("status", "pending")
@@ -211,7 +217,7 @@ export async function getRedeemQuote(orderId: string, memberId: string): Promise
   }
 
   const balance = await getOctapClient().getBalance(memberId);
-  const coverable = Math.floor(order.subtotal_minor / pointValue);
+  const coverable = Math.floor(goodsAfterVoucher(order) / pointValue);
   const maxPoints = state === "open" ? Math.max(0, Math.min(balance.confirmedBalance, coverable)) : 0;
 
   // an unsigned hold still keeps its points for a while; say so instead of a smaller balance
@@ -285,7 +291,7 @@ export async function reserveRedemption(orderId: string, memberId: string, body:
 
   const points = (body as { points?: unknown } | null)?.points;
   const pointValue = pointValueMinor();
-  const coverable = Math.floor(order.subtotal_minor / pointValue);
+  const coverable = Math.floor(goodsAfterVoucher(order) / pointValue);
   if (typeof points !== "number" || !Number.isInteger(points) || points < 1 || points > coverable) {
     throw new RedeemError(400, "invalid_points", `Choose between 1 and ${coverable} points.`);
   }

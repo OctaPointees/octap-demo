@@ -10,6 +10,7 @@ import { EarnNotice } from "@/components/orders/earn-notice";
 import { OrderTimeline } from "@/components/orders/order-timeline";
 import { RedeemPanel } from "@/components/orders/redeem-panel";
 import { RefundButton } from "@/components/orders/refund-button";
+import { VoucherPanel } from "@/components/orders/voucher-panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,6 +57,7 @@ function SignedInOrder({ orderId }: { orderId: string }) {
   const [paying, setPaying] = useState(false);
   // a points redemption under way holds back payment, so the total can't change after paying
   const [redeeming, setRedeeming] = useState(false);
+  const [usingVoucher, setUsingVoucher] = useState(false);
   const [retrying, setRetrying] = useState(false);
   // a click is ignored while another request for the same action is in flight
   const inFlight = useRef(false);
@@ -222,6 +224,12 @@ function SignedInOrder({ orderId }: { orderId: string }) {
               <dt className="text-muted-foreground">Subtotal</dt>
               <dd className="tabular-nums">{formatVnd(order.subtotalMinor)}</dd>
             </div>
+            {order.voucher && (
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Voucher ({order.voucher.title})</dt>
+                <dd className="tabular-nums">−{formatVnd(order.voucher.discountMinor)}</dd>
+              </div>
+            )}
             {order.discountMinor > 0 && (
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Points discount ({formatPoints(order.pointsRedeemed)} pts)</dt>
@@ -251,10 +259,20 @@ function SignedInOrder({ orderId }: { orderId: string }) {
         </CardContent>
         {canPay && (
           <CardFooter className="flex-col items-stretch gap-3">
-            {order.status === "pending" && order.discountMinor === 0 && (
-              <RedeemPanel orderId={order.id} onApplied={setOrder} onBusyChange={setRedeeming} />
+            {order.status === "pending" && order.discountMinor === 0 && !order.voucher && (
+              <VoucherPanel orderId={order.id} onApplied={setOrder} onBusyChange={setUsingVoucher} />
             )}
-            <Button size="lg" onClick={() => void pay()} disabled={paying || redeeming}>
+            {/* hidden while a voucher is being used: points applied meanwhile would leave it unapplied */}
+            {order.status === "pending" && order.discountMinor === 0 && !usingVoucher && (
+              <RedeemPanel
+                // a voucher changes what points can cover: start the panel over
+                key={order.voucher?.ownershipId ?? "no-voucher"}
+                orderId={order.id}
+                onApplied={setOrder}
+                onBusyChange={setRedeeming}
+              />
+            )}
+            <Button size="lg" onClick={() => void pay()} disabled={paying || redeeming || usingVoucher}>
               {paying ? <Loader2 className="animate-spin" aria-hidden /> : <CreditCard aria-hidden />}
               {paying
                 ? "Paying…"

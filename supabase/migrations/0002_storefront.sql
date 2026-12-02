@@ -1,6 +1,6 @@
 -- OCT-399: a storefront like a real clothing shop.
 -- Products get a slug and a category, and are sold as size/colour variants with stock.
--- Orders keep the chosen variant, the recipient and a flat shipping fee.
+-- Orders keep the chosen variant, the recipient, a flat shipping fee and a voucher used at checkout.
 -- Stock is taken in one transaction when the customer pays (start_payment) and given back
 -- when the payment fails or the order is refunded (release_order_stock).
 
@@ -67,7 +67,15 @@ alter table public.orders
   add column shipping_minor    bigint not null default 0 check (shipping_minor >= 0),
   add column charge_minor      bigint generated always as (total_paid_minor + shipping_minor) stored,
   -- Set while the order holds stock (from start_payment until the stock is released).
-  add column stock_reserved_at timestamptz;
+  add column stock_reserved_at timestamptz,
+  -- A voucher used at checkout: applied before points, it never discounts the shipping fee.
+  add column voucher_ownership_id   text,
+  add column voucher_title          text,
+  add column voucher_discount_minor bigint not null default 0 check (voucher_discount_minor >= 0);
+
+-- A voucher discounts one order at most.
+create unique index orders_voucher_ownership_idx on public.orders (voucher_ownership_id)
+  where voucher_ownership_id is not null;
 
 -- ---------------------------------------------------------------------------
 -- start_payment: pending → awaiting_payment, taking the stock in the same transaction

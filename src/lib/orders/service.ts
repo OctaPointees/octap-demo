@@ -16,6 +16,7 @@ import type {
   PayResponse,
 } from "@/lib/orders/types";
 import { assertNoRedemptionInFlight } from "@/lib/orders/redeem";
+import { settleOrderVoucher } from "@/lib/orders/voucher";
 import { getPaymentProvider } from "@/lib/payments";
 import { checkShipping, SHIPPING_FEE_MINOR } from "@/lib/shipping";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
@@ -47,13 +48,16 @@ export interface OrderRow {
   recipient_name: string | null;
   recipient_phone: string | null;
   shipping_address: string | null;
+  voucher_ownership_id: string | null;
+  voucher_title: string | null;
+  voucher_discount_minor: number;
   payment_provider: string | null;
   payment_ref: string | null;
   created_at: string;
 }
 
 const ORDER_COLUMNS =
-  "id, member_id, status, subtotal_minor, points_redeemed, discount_minor, total_paid_minor, shipping_minor, charge_minor, recipient_name, recipient_phone, shipping_address, payment_provider, payment_ref, created_at";
+  "id, member_id, status, subtotal_minor, points_redeemed, discount_minor, total_paid_minor, shipping_minor, charge_minor, recipient_name, recipient_phone, shipping_address, voucher_ownership_id, voucher_title, voucher_discount_minor, payment_provider, payment_ref, created_at";
 
 const MAX_LINES = 20;
 const MAX_QTY = 10;
@@ -257,6 +261,11 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
 
   // a signed redemption still settling could change the total after payment
   if (order.status === "pending") await assertNoRedemptionInFlight(order);
+  // a voucher signed for this order but never applied is applied now, before the total is charged
+  if (order.status === "pending") {
+    await settleOrderVoucher(order);
+    order = await reloadOrder(order.id);
+  }
 
   if (order.status === "pending") {
     // One transaction moves the order and takes its stock, so of two customers paying for the
@@ -562,6 +571,9 @@ function buildView(
     pointsRedeemed: order.points_redeemed,
     discountMinor: order.discount_minor,
     totalPaidMinor: order.total_paid_minor,
+    voucher: order.voucher_ownership_id
+      ? { ownershipId: order.voucher_ownership_id, title: order.voucher_title ?? "Voucher", discountMinor: order.voucher_discount_minor }
+      : null,
     shippingMinor: order.shipping_minor,
     chargeMinor: order.charge_minor,
     shipping:

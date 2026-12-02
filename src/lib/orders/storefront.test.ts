@@ -11,6 +11,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  */
 
 const earns: { idempotencyKey: string; purchaseAmount: number }[] = [];
+/** What `listMemberVouchers` answers; each test sets it. */
+const vouchers: unknown[] = [];
 vi.mock("@/lib/octap/server", () => ({
   isOctapConfigured: () => true,
   getOctapClient: () => ({
@@ -26,8 +28,45 @@ vi.mock("@/lib/octap/server", () => ({
     async listTransactions() {
       return { items: [], nextCursor: null };
     },
+    async listMemberVouchers() {
+      return vouchers;
+    },
   }),
 }));
+
+function usedVoucher(id: string, status: "AVAILABLE" | "REDEEMED", value = "20000") {
+  return {
+    id,
+    serialCode: `TEST-${id}`,
+    status,
+    voucher: { title: "Giảm 20.000đ", discountType: "FIXED_AMOUNT", discountValue: value, terms: {} },
+  };
+}
+
+describe("voucherDiscount", async () => {
+  const { voucherDiscount } = await import("@/lib/orders/voucher");
+  it("takes an amount off, at most the goods", () => {
+    expect(voucherDiscount({ discountType: "FIXED_AMOUNT", discountValue: "20000.00" } as never, 150_000)).toEqual({
+      ok: true,
+      discountMinor: 20_000,
+    });
+    expect(voucherDiscount({ discountType: "FIXED_AMOUNT", discountValue: "500000" } as never, 150_000)).toEqual({
+      ok: true,
+      discountMinor: 150_000,
+    });
+  });
+  it("takes a percentage off, rounded down and capped", () => {
+    const pct = { discountType: "PERCENTAGE", discountValue: "15", terms: { maxDiscountVnd: 50_000 } };
+    expect(voucherDiscount(pct as never, 199_999)).toEqual({ ok: true, discountMinor: 29_999 });
+    expect(voucherDiscount(pct as never, 1_000_000)).toEqual({ ok: true, discountMinor: 50_000 });
+  });
+  it("refuses below the minimum order and a voucher that isn't money off", () => {
+    const min = { discountType: "FIXED_AMOUNT", discountValue: "20000", terms: { minOrderVnd: 300_000 } };
+    expect(voucherDiscount(min as never, 299_000)).toMatchObject({ ok: false });
+    expect(voucherDiscount(min as never, 300_000)).toEqual({ ok: true, discountMinor: 20_000 });
+    expect(voucherDiscount({ discountType: "FREE_ITEM", discountValue: null } as never, 300_000)).toMatchObject({ ok: false });
+  });
+});
 
 const hasDb = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 const SHIPPING = { recipientName: "Nguyễn Văn A", phone: "0912 345 678", address: "12 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội" };
@@ -57,6 +96,7 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
   });
   beforeEach(async () => {
     earns.length = 0;
+    vouchers.length = 0;
     // earlier tests' orders still point at the variant, so it is reset in place, not recreated
     const { error } = await db
       .from("product_variants")
@@ -144,5 +184,58 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     const { data: others } = await db.from("orders").select("id").eq("member_id", other);
     for (const o of others ?? []) expect(ids).not.toContain(o.id);
     expect(list.find((o) => o.id === first.id)).toMatchObject({ chargeMinor: 230_000, itemCount: 1, firstItemName: "Áo thử" });
+  });
+  it("applies a used voucher before points, and earns on what the goods cost after it", async () => {
+    const order = await place();
+    const ownership = randomUUID();
+    vouchers.push(usedVoucher(ownership, "AVAILABLE"));
+    const voucher = await import("@/lib/orders/voucher");
+    // signed but not yet marked used on chain: the browser is told to ask again
+    await expect(voucher.applyOrderVoucher(order.id, member, { ownershipId: ownership })).rejects.toMatchObject({
+      status: 409,
+      code: "confirming",
+    });
+    vouchers[0] = usedVoucher(ownership, "REDEEMED");
+    const applied = await voucher.applyOrderVoucher(order.id, member, { ownershipId: ownership });
+    expect(applied).toMatchObject({
+      voucher: { ownershipId: ownership, discountMinor: 20_000 },
+      totalPaidMinor: 180_000,
+      chargeMinor: 210_000,
+    });
+    // applying it again is a no-op
+    await voucher.applyOrderVoucher(order.id, member, { ownershipId: ownership });
+    const { order: paid } = await service.payOrder(order.id, member);
+    expect(paid.chargeMinor).toBe(210_000);
+    expect(earns).toEqual([{ idempotencyKey: `earn-${order.id}`, purchaseAmount: 180_000 }]);
+  });
+
+  it("lets one voucher discount one order only", async () => {
+    const [a, b] = await Promise.all([place(member), place(member)]);
+    const ownership = randomUUID();
+    vouchers.push(usedVoucher(ownership, "REDEEMED"));
+    const voucher = await import("@/lib/orders/voucher");
+    await voucher.applyOrderVoucher(a.id, member, { ownershipId: ownership });
+    await expect(voucher.applyOrderVoucher(b.id, member, { ownershipId: ownership })).rejects.toMatchObject({
+      status: 409,
+      code: "voucher_used_elsewhere",
+    });
+  });
+
+  it("applies a voucher signed for the order but never applied, when paying", async () => {
+    const order = await place();
+    const ownership = randomUUID();
+    vouchers.push(usedVoucher(ownership, "REDEEMED"));
+    // the page closed after signing: only the op recorded for this order remains
+    await db.from("octap_ops").insert({
+      order_id: order.id,
+      member_id: member,
+      kind: "voucher_use",
+      idempotency_key: `use-test-${ownership}`,
+      voucher_ownership_id: ownership,
+      status: "REDEEMED",
+      request: {},
+    });
+    const { order: paid } = await service.payOrder(order.id, member);
+    expect(paid).toMatchObject({ status: "paid", totalPaidMinor: 180_000, voucher: { ownershipId: ownership } });
   });
 });
