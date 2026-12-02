@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 const LINKS = [
   { href: "/", label: "Shop" },
   { href: "/rewards", label: "Rewards" },
+  { href: "/orders", label: "Orders" },
 ] as const;
 
 /** Top-level store sections; the current one is underlined in the accent red. */

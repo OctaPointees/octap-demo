@@ -11,11 +11,15 @@ import type {
   EarnView,
   OrderItemView,
   OrderStatus,
+  OrderSummary,
   OrderView,
   PayResponse,
 } from "@/lib/orders/types";
-import { assertNoRedemptionInFlight } from "@/lib/orders/redeem";
+import { releaseStaleHolds } from "@/lib/orders/holds";
+import { assertNoRedemptionInFlight, returnRedeemedPoints } from "@/lib/orders/redeem";
+import { settleOrderVoucher } from "@/lib/orders/voucher";
 import { getPaymentProvider } from "@/lib/payments";
+import { checkShipping, SHIPPING_FEE_MINOR } from "@/lib/shipping";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 /** A refusal the order routes map to an HTTP response. */
@@ -37,14 +41,25 @@ export interface OrderRow {
   subtotal_minor: number;
   points_redeemed: number;
   discount_minor: number;
+  /** The goods total after any points discount: what points are earned on. */
   total_paid_minor: number;
+  shipping_minor: number;
+  /** What the customer pays: `total_paid_minor + shipping_minor` (a generated column). */
+  charge_minor: number;
+  recipient_name: string | null;
+  recipient_phone: string | null;
+  shipping_address: string | null;
+  voucher_ownership_id: string | null;
+  voucher_title: string | null;
+  voucher_discount_minor: number;
+  voucher_state: "selected" | "used" | null;
   payment_provider: string | null;
   payment_ref: string | null;
   created_at: string;
 }
 
 const ORDER_COLUMNS =
-  "id, member_id, status, subtotal_minor, points_redeemed, discount_minor, total_paid_minor, payment_provider, payment_ref, created_at";
+  "id, member_id, status, subtotal_minor, points_redeemed, discount_minor, total_paid_minor, shipping_minor, charge_minor, recipient_name, recipient_phone, shipping_address, voucher_ownership_id, voucher_title, voucher_discount_minor, voucher_state, payment_provider, payment_ref, created_at";
 
 const MAX_LINES = 20;
 const MAX_QTY = 10;
@@ -83,23 +98,31 @@ async function reloadOrder(orderId: string): Promise<OrderRow> {
 
 interface ItemRow {
   product_id: string;
+  variant_id: string | null;
+  size: string | null;
+  color: string | null;
   qty: number;
   unit_minor: number;
-  products: { name: string; image_url: string } | null;
+  products: { name: string; image_url: string; slug: string } | null;
 }
 
 async function loadItems(orderId: string): Promise<OrderItemView[]> {
   const { data, error } = await getSupabaseAdmin()
     .from("order_items")
-    .select("product_id, qty, unit_minor, products(name, image_url)")
+    .select("product_id, variant_id, size, color, qty, unit_minor, products(name, image_url, slug)")
     .eq("order_id", orderId)
     .order("product_id")
+    .order("variant_id")
     .returns<ItemRow[]>();
   if (error) throw new Error(`Could not load items of order ${orderId}: ${error.message}`);
   return (data ?? []).map((row) => ({
     productId: row.product_id,
+    variantId: row.variant_id,
+    slug: row.products?.slug ?? null,
     name: row.products?.name ?? row.product_id,
     imageUrl: row.products?.image_url ?? null,
+    size: row.size,
+    color: row.color,
     qty: row.qty,
     unitMinor: row.unit_minor,
   }));
@@ -128,50 +151,87 @@ function parseItems(body: unknown): Map<string, number> {
     throw new OrderError(400, "empty_cart", "Your cart is empty.");
   }
   if (items.length > MAX_LINES) {
-    throw new OrderError(400, "too_many_items", `An order holds at most ${MAX_LINES} products.`);
+    throw new OrderError(400, "too_many_items", `An order holds at most ${MAX_LINES} items.`);
   }
   const quantities = new Map<string, number>();
   for (const item of items) {
-    const { productId, qty } = (item ?? {}) as { productId?: unknown; qty?: unknown };
-    if (typeof productId !== "string" || !productId || typeof qty !== "number" || !Number.isInteger(qty) || qty < 1) {
-      throw new OrderError(400, "invalid_item", "Each item needs a product and a whole quantity of at least 1.");
+    const { variantId, qty } = (item ?? {}) as { variantId?: unknown; qty?: unknown };
+    if (typeof variantId !== "string" || !variantId || typeof qty !== "number" || !Number.isInteger(qty) || qty < 1) {
+      throw new OrderError(400, "invalid_item", "Each item needs a size and colour, and a whole quantity of at least 1.");
     }
-    const total = (quantities.get(productId) ?? 0) + qty;
+    const total = (quantities.get(variantId) ?? 0) + qty;
     if (total > MAX_QTY) {
-      throw new OrderError(400, "invalid_item", `At most ${MAX_QTY} of one product per order.`);
+      throw new OrderError(400, "invalid_item", `At most ${MAX_QTY} of one item per order.`);
     }
-    quantities.set(productId, total);
+    quantities.set(variantId, total);
   }
   return quantities;
 }
 
+interface VariantPriceRow {
+  id: string;
+  product_id: string;
+  size: string;
+  color: string;
+  stock: number;
+  products: { name: string; price_minor: number } | null;
+}
+
 /**
- * Creates a `pending` order for `memberId`. The browser sends product ids and
- * quantities only: prices and totals come from `products`, never from the request.
+ * Creates a `pending` order for `memberId`. The browser sends variant ids, quantities and the
+ * recipient only: prices, the shipping fee and every total come from the server. Stock is checked
+ * here so the customer hears early, but it is only taken when they pay (`start_payment`).
  */
 export async function createOrder(memberId: string, body: unknown): Promise<OrderView> {
   const quantities = parseItems(body);
+  const shipping = checkShipping((body as { shipping?: unknown } | null)?.shipping);
+  if (!shipping.ok) throw new OrderError(400, `invalid_${shipping.field}`, shipping.message);
   const db = getSupabaseAdmin();
+  await releaseStaleHolds();
 
   const ids = [...quantities.keys()];
-  const { data: products, error: productsError } = await db
-    .from("products")
-    .select("id, price_minor")
+  const { data: variants, error: variantsError } = await db
+    .from("product_variants")
+    .select("id, product_id, size, color, stock, products(name, price_minor)")
     .in("id", ids)
-    .returns<{ id: string; price_minor: number }[]>();
-  if (productsError) throw new Error(`Could not load products: ${productsError.message}`);
-  const prices = new Map((products ?? []).map((p) => [p.id, p.price_minor]));
-  const unknown = ids.filter((id) => !prices.has(id));
+    .returns<VariantPriceRow[]>();
+  if (variantsError) throw new Error(`Could not load products: ${variantsError.message}`);
+  const byId = new Map((variants ?? []).map((v) => [v.id, v]));
+  const unknown = ids.filter((id) => !byId.get(id)?.products);
   if (unknown.length > 0) {
-    throw new OrderError(400, "unknown_product", `These products are no longer sold: ${unknown.join(", ")}.`);
+    throw new OrderError(400, "unknown_product", "Some items in your cart are no longer sold. Remove them and try again.");
+  }
+  const short = ids.map((id) => byId.get(id)!).find((v) => v.stock < quantities.get(v.id)!);
+  if (short) {
+    const left = short.stock === 0 ? "is sold out" : `has only ${short.stock} left`;
+    throw new OrderError(409, "out_of_stock", `${short.products!.name} (${short.size}, ${short.color}) ${left}.`);
   }
 
-  const lines = ids.map((id) => ({ product_id: id, qty: quantities.get(id)!, unit_minor: prices.get(id)! }));
+  const lines = ids.map((id) => {
+    const v = byId.get(id)!;
+    return {
+      product_id: v.product_id,
+      variant_id: v.id,
+      size: v.size,
+      color: v.color,
+      qty: quantities.get(id)!,
+      unit_minor: v.products!.price_minor,
+    };
+  });
   const subtotal = lines.reduce((sum, line) => sum + line.qty * line.unit_minor, 0);
 
   const { data: order, error: orderError } = await db
     .from("orders")
-    .insert({ member_id: memberId, status: "pending", subtotal_minor: subtotal, total_paid_minor: subtotal })
+    .insert({
+      member_id: memberId,
+      status: "pending",
+      subtotal_minor: subtotal,
+      total_paid_minor: subtotal,
+      shipping_minor: SHIPPING_FEE_MINOR,
+      recipient_name: shipping.details.recipientName,
+      recipient_phone: shipping.details.phone,
+      shipping_address: shipping.details.address,
+    })
     .select(ORDER_COLUMNS)
     .single<OrderRow>();
   if (orderError) throw new Error(`Could not create the order: ${orderError.message}`);
@@ -191,12 +251,27 @@ export async function createOrder(memberId: string, body: unknown): Promise<Orde
 // ---------------------------------------------------------------------------
 
 /**
+ * Holds a pending order's stock (`hold_order_stock`) before anything is spent on it: Pay calls it
+ * first, and a chosen voucher is used on chain only after it. Holding again is a no-op. When an
+ * item has sold out, the points spent on the order go back to the customer and Pay stops with 409
+ * `out_of_stock`; nothing else was spent, since the voucher step comes after.
+ */
+export async function holdOrderStock(order: OrderRow): Promise<void> {
+  if (order.status !== "pending") return;
+  await releaseStaleHolds();
+  const { error } = await getSupabaseAdmin().rpc("hold_order_stock", { p_order_id: order.id });
+  if (error?.message === "out_of_stock") throw await soldOut(order, error.details);
+  if (error) throw new Error(`Could not hold the stock of order ${order.id}: ${error.message}`);
+}
+
+/**
  * Starts (or resumes) the payment of a `pending` order.
  *
- * `pending → awaiting_payment` is one conditional update, so of two concurrent
- * clicks only one moves the order; the other reads the order as it now stands.
- * An order already `awaiting_payment` restarts its provider (a retry after a
- * crash, or the second click). A paid order is returned as it is.
+ * It first holds the order's stock ({@link holdOrderStock}). Then the `start_payment` database
+ * function moves the order `pending → awaiting_payment` in the same transaction that keeps that
+ * hold, so of two concurrent clicks only one moves the order; the other reads the order as it now
+ * stands. An order already `awaiting_payment` restarts its provider (a retry after a crash, or the
+ * second click). A paid order is returned as it is.
  */
 export async function payOrder(orderId: string, memberId: string): Promise<PayResponse> {
   let order = await loadOrder(orderId, memberId);
@@ -204,18 +279,28 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
 
   // a signed redemption still settling could change the total after payment
   if (order.status === "pending") await assertNoRedemptionInFlight(order);
+  // a selected voucher must be used on chain (signed when paying) before the total is charged
+  if (order.status === "pending" && order.voucher_state === "selected") {
+    await settleOrderVoucher(order);
+    order = await reloadOrder(order.id);
+    if (order.voucher_state === "selected") {
+      throw new OrderError(409, "voucher_unsigned", "Confirm the voucher before paying, or remove it.");
+    }
+  }
+  // the goods before the money: nothing is charged for an order whose items are gone
+  await holdOrderStock(order);
 
   if (order.status === "pending") {
-    const { data, error } = await getSupabaseAdmin()
-      .from("orders")
-      // nothing to collect (points cover the total): no provider is involved
-      .update({ status: "awaiting_payment", payment_provider: order.total_paid_minor > 0 ? provider.name : "none" })
-      .eq("id", order.id)
-      .eq("status", "pending")
-      .select(ORDER_COLUMNS)
-      .maybeSingle<OrderRow>();
+    // One transaction moves the order and takes its stock, so of two customers paying for the
+    // last unit only one gets it. A second click finds the order already moved and changes nothing.
+    const { error } = await getSupabaseAdmin().rpc("start_payment", {
+      p_order_id: order.id,
+      // nothing to collect: no provider is involved
+      p_provider: order.charge_minor > 0 ? provider.name : "none",
+    });
+    if (error?.message === "out_of_stock") throw await soldOut(order, error.details);
     if (error) throw new Error(`Could not start the payment: ${error.message}`);
-    order = data ?? (await reloadOrder(order.id));
+    order = await reloadOrder(order.id);
   }
 
   if (order.status === "payment_failed") {
@@ -223,13 +308,14 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
   }
 
   let redirectUrl: string | null = null;
-  if (order.status === "awaiting_payment" && order.total_paid_minor <= 0) {
+  if (order.status === "awaiting_payment" && order.charge_minor <= 0) {
     // A 0đ order never goes to a provider (VNPay refuses a zero amount): it is paid as it is.
     await markPaidAndEarn(order.id);
   } else if (order.status === "awaiting_payment") {
     const started = await provider.start({
       id: order.id,
-      amountMinor: order.total_paid_minor,
+      // goods after any points discount, plus shipping
+      amountMinor: order.charge_minor,
       description: `Thread & Co. order ${order.id.slice(0, 8)}`,
     });
     redirectUrl = started.redirectUrl ?? null;
@@ -237,6 +323,40 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
   }
 
   return { order: await getOrderView(order.id), redirectUrl };
+}
+
+/**
+ * The 409 for a payment that found an item sold out, naming the item when it can. Points spent
+ * on the order are given back first, and the message says whether they are.
+ */
+async function soldOut(order: OrderRow, variantId: string | undefined): Promise<OrderError> {
+  const points = await returnRedeemedPoints(order);
+  const pointsNote =
+    points === "returned"
+      ? " The points you used on it are back in your balance."
+      : points === "pending"
+        ? " We couldn't return the points you used on it yet: press Pay again to retry."
+        : "";
+
+  let item = "An item in this order";
+  if (variantId) {
+    const { data } = await getSupabaseAdmin()
+      .from("product_variants")
+      .select("size, color, products(name)")
+      .eq("id", variantId)
+      .maybeSingle<{ size: string; color: string; products: { name: string } | null }>();
+    if (data?.products) item = `${data.products.name} (${data.size}, ${data.color})`;
+  }
+  return new OrderError(409, "out_of_stock", `${item} sold out before you paid. Place the order again without it.${pointsNote}`);
+}
+
+/**
+ * Gives an order's stock back, once: for a failed payment or a refund. A second call (a repeated
+ * IPN, a retried refund) finds nothing left to give back and does nothing.
+ */
+export async function releaseOrderStock(orderId: string): Promise<void> {
+  const { error } = await getSupabaseAdmin().rpc("release_order_stock", { p_order_id: orderId });
+  if (error) throw new Error(`Could not give back the stock of order ${orderId}: ${error.message}`);
 }
 
 /**
@@ -482,6 +602,20 @@ function buildView(
     pointsRedeemed: order.points_redeemed,
     discountMinor: order.discount_minor,
     totalPaidMinor: order.total_paid_minor,
+    voucher: order.voucher_ownership_id
+      ? {
+          ownershipId: order.voucher_ownership_id,
+          title: order.voucher_title ?? "Voucher",
+          discountMinor: order.voucher_discount_minor,
+          state: order.voucher_state ?? "selected",
+        }
+      : null,
+    shippingMinor: order.shipping_minor,
+    chargeMinor: order.charge_minor,
+    shipping:
+      order.recipient_name && order.recipient_phone && order.shipping_address
+        ? { recipientName: order.recipient_name, phone: order.recipient_phone, address: order.shipping_address }
+        : null,
     paymentProvider: order.payment_provider,
     createdAt: order.created_at,
     items,
@@ -499,4 +633,67 @@ export async function getOrderView(orderId: string): Promise<OrderView> {
 export async function getOrderForMember(orderId: string, memberId: string): Promise<OrderView> {
   const order = await loadOrder(orderId, memberId);
   return getOrderView(order.id);
+}
+
+// ---------------------------------------------------------------------------
+// Order history
+// ---------------------------------------------------------------------------
+
+const HISTORY_LIMIT = 50;
+
+interface HistoryRow extends OrderRow {
+  order_items: { qty: number; products: { name: string; image_url: string } | null }[];
+}
+
+/**
+ * The customer's orders, newest first (at most 50). `memberId` comes from `verifyCustomer`, so a
+ * customer only ever lists their own. Points come from each order's last earn op, as stored: the
+ * history shows what the store knows without calling OctaP once per order; the order page
+ * brings an earn up to date.
+ */
+export async function listOrdersForMember(memberId: string): Promise<OrderSummary[]> {
+  const db = getSupabaseAdmin();
+  const { data: orders, error } = await db
+    .from("orders")
+    .select(`${ORDER_COLUMNS}, order_items(qty, products(name, image_url))`)
+    .eq("member_id", memberId)
+    .order("created_at", { ascending: false })
+    .limit(HISTORY_LIMIT)
+    .returns<HistoryRow[]>();
+  if (error) throw new Error(`Could not load the orders: ${error.message}`);
+  if (!orders || orders.length === 0) return [];
+
+  const { data: ops, error: opsError } = await db
+    .from("octap_ops")
+    .select("*")
+    .in(
+      "order_id",
+      orders.map((o) => o.id),
+    )
+    .eq("kind", "earn")
+    .order("created_at", { ascending: true })
+    .returns<OctapOpRow[]>();
+  if (opsError) throw new Error(`Could not load the orders' earns: ${opsError.message}`);
+  const opsByOrder = new Map<string, OctapOpRow[]>();
+  for (const op of ops ?? []) {
+    if (!op.order_id) continue;
+    opsByOrder.set(op.order_id, [...(opsByOrder.get(op.order_id) ?? []), op]);
+  }
+
+  return orders.map((order) => {
+    const earn = earnView(order, opsByOrder.get(order.id) ?? [], null);
+    const first = order.order_items[0]?.products ?? null;
+    return {
+      id: order.id,
+      status: order.status,
+      createdAt: order.created_at,
+      chargeMinor: order.charge_minor,
+      itemCount: order.order_items.reduce((sum, item) => sum + item.qty, 0),
+      firstItemName: first?.name ?? null,
+      firstItemImageUrl: first?.image_url ?? null,
+      pointsRedeemed: order.points_redeemed,
+      pointsEarned: earn.points ?? earn.estimatedPoints,
+      earnState: earn.state,
+    };
+  });
 }

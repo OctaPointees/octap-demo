@@ -3,22 +3,28 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * The cart lives in the browser only (localStorage). Prices here are for display:
- * the server prices the order again from `products` when it is placed.
+ * The cart lives in the browser only (localStorage). One line per variant (size and colour).
+ * Prices here are for display: the server prices the order again when it is placed.
  */
 export interface CartLine {
+  variantId: string;
   productId: string;
+  /** The product page, for a link from the cart. */
+  slug: string;
   name: string;
+  size: string;
+  color: string;
   /** Display price, VND minor units. */
   priceMinor: number;
   imageUrl: string;
   qty: number;
 }
 
-/** Same cap as the server (`MAX_QTY` in the order service). */
+/** Same cap as the server (`MAX_QTY` in the order service), per variant. */
 export const MAX_QTY_PER_PRODUCT = 10;
 
-const STORAGE_KEY = "thread-co:cart:v1";
+// v2: lines are variants. A v1 cart (products, no size or colour) is left behind, not converted.
+const STORAGE_KEY = "thread-co:cart:v2";
 const EMPTY: CartLine[] = [];
 
 let lines: CartLine[] | null = null;
@@ -28,7 +34,11 @@ function isLine(value: unknown): value is CartLine {
   const v = value as Partial<CartLine> | null;
   return (
     !!v &&
+    typeof v.variantId === "string" &&
     typeof v.productId === "string" &&
+    typeof v.slug === "string" &&
+    typeof v.size === "string" &&
+    typeof v.color === "string" &&
     typeof v.name === "string" &&
     typeof v.priceMinor === "number" &&
     typeof v.imageUrl === "string" &&
@@ -77,20 +87,20 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export function addToCart(product: Omit<CartLine, "qty">, qty = 1): void {
+export function addToCart(item: Omit<CartLine, "qty">, qty = 1): void {
   const current = snapshot();
-  const existing = current.find((line) => line.productId === product.productId);
+  const existing = current.find((line) => line.variantId === item.variantId);
   if (existing) {
-    setQty(product.productId, existing.qty + qty);
+    setQty(item.variantId, existing.qty + qty);
   } else {
-    write([...current, { ...product, qty: Math.min(qty, MAX_QTY_PER_PRODUCT) }]);
+    write([...current, { ...item, qty: Math.min(qty, MAX_QTY_PER_PRODUCT) }]);
   }
 }
 
 /** Sets a line's quantity; 0 or less removes it. */
-export function setQty(productId: string, qty: number): void {
+export function setQty(variantId: string, qty: number): void {
   const next = snapshot()
-    .map((line) => (line.productId === productId ? { ...line, qty: Math.min(qty, MAX_QTY_PER_PRODUCT) } : line))
+    .map((line) => (line.variantId === variantId ? { ...line, qty: Math.min(qty, MAX_QTY_PER_PRODUCT) } : line))
     .filter((line) => line.qty > 0);
   write(next);
 }

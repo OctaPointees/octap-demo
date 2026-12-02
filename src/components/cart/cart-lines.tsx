@@ -12,7 +12,7 @@ export function CartLines({ lines, editable = true }: { lines: CartLine[]; edita
   return (
     <ul className="flex flex-col divide-y">
       {lines.map((line) => (
-        <li key={line.productId} className="flex items-center gap-3 py-3">
+        <li key={line.variantId} className="flex items-center gap-3 py-3">
           <div className="relative size-14 shrink-0 overflow-hidden rounded-md bg-muted">
             <Image
               src={line.imageUrl}
@@ -25,6 +25,9 @@ export function CartLines({ lines, editable = true }: { lines: CartLine[]; edita
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="truncate text-sm font-medium">{line.name}</span>
+            <span className="text-xs text-muted-foreground">
+              {line.size} · {line.color}
+            </span>
             <span className="text-xs text-muted-foreground tabular-nums">{formatVnd(line.priceMinor)}</span>
           </div>
           {editable ? (
@@ -32,8 +35,8 @@ export function CartLines({ lines, editable = true }: { lines: CartLine[]; edita
               <Button
                 variant="outline"
                 size="icon-xs"
-                onClick={() => setQty(line.productId, line.qty - 1)}
-                aria-label={`One less ${line.name}`}
+                onClick={() => setQty(line.variantId, line.qty - 1)}
+                aria-label={`One less ${line.name}, ${line.size}, ${line.color}`}
               >
                 <Minus aria-hidden />
               </Button>
@@ -44,16 +47,16 @@ export function CartLines({ lines, editable = true }: { lines: CartLine[]; edita
                 variant="outline"
                 size="icon-xs"
                 disabled={line.qty >= MAX_QTY_PER_PRODUCT}
-                onClick={() => setQty(line.productId, line.qty + 1)}
-                aria-label={`One more ${line.name}`}
+                onClick={() => setQty(line.variantId, line.qty + 1)}
+                aria-label={`One more ${line.name}, ${line.size}, ${line.color}`}
               >
                 <Plus aria-hidden />
               </Button>
               <Button
                 variant="ghost"
                 size="icon-xs"
-                onClick={() => setQty(line.productId, 0)}
-                aria-label={`Remove ${line.name}`}
+                onClick={() => setQty(line.variantId, 0)}
+                aria-label={`Remove ${line.name}, ${line.size}, ${line.color}`}
               >
                 <X aria-hidden />
               </Button>

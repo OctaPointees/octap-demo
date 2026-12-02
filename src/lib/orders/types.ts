@@ -7,10 +7,23 @@ export type OrderStatus = "pending" | "awaiting_payment" | "paid" | "payment_fai
 
 export interface OrderItemView {
   productId: string;
+  /** `null` on an order placed before variants existed. */
+  variantId: string | null;
+  /** The product page's slug, for a link back; `null` if the product is gone. */
+  slug: string | null;
   name: string;
   imageUrl: string | null;
+  size: string | null;
+  color: string | null;
   qty: number;
   unitMinor: number;
+}
+
+/** Who receives the order and where. */
+export interface ShippingDetails {
+  recipientName: string;
+  phone: string;
+  address: string;
 }
 
 /**
@@ -53,16 +66,47 @@ export interface OrderView {
   subtotalMinor: number;
   pointsRedeemed: number;
   discountMinor: number;
+  /**
+   * A voucher at checkout; applied before points, never to the shipping fee. `selected` already
+   * discounts the order and is used on chain (signed) when the customer pays.
+   */
+  voucher: { ownershipId: string; title: string; discountMinor: number; state: "selected" | "used" } | null;
+  /** The goods total after the voucher and points discounts: what points are earned on. */
   totalPaidMinor: number;
+  /** The flat shipping fee. It is paid, but earns no points. */
+  shippingMinor: number;
+  /** What the customer pays: `totalPaidMinor + shippingMinor`. */
+  chargeMinor: number;
+  /** `null` on an order placed before shipping existed. */
+  shipping: ShippingDetails | null;
   paymentProvider: string | null;
   createdAt: string;
   items: OrderItemView[];
   earn: EarnView;
 }
 
-/** Body of `POST /api/orders`: product ids and quantities only. Prices come from the server. */
+/** One row of `GET /api/orders`: the customer's orders, newest first. */
+export interface OrderSummary {
+  id: string;
+  status: OrderStatus;
+  createdAt: string;
+  chargeMinor: number;
+  itemCount: number;
+  firstItemName: string | null;
+  firstItemImageUrl: string | null;
+  pointsRedeemed: number;
+  /** The earn's confirmed points, or its estimate while pending; `null` when there is none. */
+  pointsEarned: number | null;
+  earnState: EarnState;
+}
+
+/**
+ * Body of `POST /api/orders`: variant ids, quantities and the recipient. Prices, the shipping fee
+ * and every total come from the server.
+ */
 export interface CreateOrderBody {
-  items: { productId: string; qty: number }[];
+  items: { variantId: string; qty: number }[];
+  shipping: ShippingDetails;
 }
 
 /** Response of `POST /api/orders/:id/pay`. */

@@ -1,8 +1,8 @@
-import { OctaApiError, OctaSdkError, type ReverseTransactionResponse } from "@octap/sdk";
+import type { ReverseTransactionResponse } from "@octap/sdk";
 
 import { customerErrorResponse, requireMember } from "@/lib/octap/customer";
-import { isDefiniteFailure, recordOp } from "@/lib/octap/ops";
-import { getOctapClient } from "@/lib/octap/server";
+import { fail, reverseOnce } from "@/lib/orders/reversal";
+import { releaseOrderStock } from "@/lib/orders/service";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -17,80 +17,6 @@ export interface RefundResponse {
   reversal: ReverseTransactionResponse | null;
   /** The reversal that gave back the points spent at checkout, if any were. */
   redemptionReversal: ReverseTransactionResponse | null;
-}
-
-type RefundErrorCode =
-  | "not_found"
-  | "not_refundable"
-  | "no_earn"
-  | "already_reversed"
-  | "earn_not_confirmed"
-  | "points_spent"
-  | "conflict"
-  | "outcome_unknown";
-
-function fail(status: number, error: RefundErrorCode, message: string): Response {
-  return Response.json({ error, message }, { status });
-}
-
-/** Core's reversal refusals (api/src/domain/credits/reversal.service.ts), mapped to store messages. */
-function reversalRefusal(error: OctaApiError): Response | null {
-  const message = error.message ?? "";
-  if (error.statusCode === 400 && /already been reversed/i.test(message)) {
-    return fail(409, "already_reversed", "The points for this order were already reversed.");
-  }
-  if (error.statusCode === 400 && /only a confirmed transaction/i.test(message)) {
-    return fail(
-      409,
-      "earn_not_confirmed",
-      "The points for this order are not confirmed yet. Try again once the points are confirmed.",
-    );
-  }
-  if (error.statusCode === 409 && /earn cannot be reversed/i.test(message)) {
-    return fail(
-      409,
-      "points_spent",
-      "The points from this order were already spent (or are about to expire), so they cannot be taken back.",
-    );
-  }
-  if (error.statusCode === 409) {
-    return fail(409, "conflict", "Another refund of this order is in progress. Refresh and try again.");
-  }
-  return null;
-}
-
-type ReversalOutcome = { ok: true; response: ReverseTransactionResponse } | { ok: false; response: Response };
-
-/**
- * Reverses one transaction under `key`. A retry with the same key replays the first
- * reversal, so a refund that stopped halfway is safe to run again.
- */
-async function reverseOnce(transactionId: string, key: string, memberId: string, orderId: string): Promise<ReversalOutcome> {
-  const request = { transactionId, idempotencyKey: key, reason: "Order refunded" };
-  try {
-    const response = await recordOp("reverse", key, request, () => getOctapClient().reverseTransaction(request), {
-      memberId,
-      orderId,
-    });
-    return { ok: true, response };
-  } catch (error) {
-    if (error instanceof OctaApiError) {
-      const refusal = reversalRefusal(error);
-      if (refusal) return { ok: false, response: refusal };
-    }
-    // network, aborted, 429 and 5xx: the reversal may or may not have happened
-    if (error instanceof OctaSdkError && !isDefiniteFailure(error)) {
-      return {
-        ok: false,
-        response: fail(
-          502,
-          "outcome_unknown",
-          "We could not confirm the refund. Try again: retrying is safe and never refunds twice.",
-        ),
-      };
-    }
-    throw error;
-  }
 }
 
 /**
@@ -121,6 +47,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
     if (!order) return fail(404, "not_found", "Order not found.");
 
     if (order.status === "refunded") {
+      // A refund that stopped after marking the order gives the stock back now; otherwise a no-op.
+      await releaseOrderStock(orderId);
       const body: RefundResponse = {
         orderId,
         status: "refunded",
@@ -187,6 +115,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
       .eq("id", orderId)
       .eq("status", "paid");
     if (updateError) throw new Error(updateError.message);
+    // The goods come back: their stock returns (once, however often the refund is retried).
+    await releaseOrderStock(orderId);
 
     const body: RefundResponse = { orderId, status: "refunded", alreadyRefunded: false, reversal, redemptionReversal };
     return Response.json(body);

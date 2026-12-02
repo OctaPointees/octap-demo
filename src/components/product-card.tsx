@@ -1,35 +1,47 @@
 import Image from "next/image";
+import Link from "next/link";
 
-import { AddToCartButton } from "@/components/cart/add-to-cart-button";
+import { categoryLabel, type ProductSummary } from "@/lib/catalog";
 import { formatVnd } from "@/lib/money";
-import type { Product } from "@/lib/products";
 
-/** One product tile, with its add-to-cart action. There is no separate product page. */
-export function ProductCard({ product }: { product: Product }) {
+/** One product tile. Sizes and colours are chosen on the product page, so the tile links there. */
+export function ProductCard({ product }: { product: ProductSummary }) {
   return (
     <article className="group flex flex-col" data-product-id={product.id}>
-      <div className="relative aspect-square overflow-hidden bg-muted">
-        <Image
-          src={product.image_url}
-          alt={product.name}
-          fill
-          sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
-          className="object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
-          unoptimized={product.image_url.endsWith(".svg")}
-        />
-      </div>
-      <div className="flex flex-1 flex-col gap-1 pt-3">
-        <h3 className="text-[15px] leading-snug font-semibold">{product.name}</h3>
-        <p className="line-clamp-2 text-sm text-muted-foreground">{product.description}</p>
-        <p className="mt-auto pt-2 text-lg font-bold tabular-nums">{formatVnd(product.price_minor)}</p>
-      </div>
-      <AddToCartButton
-        className="mt-3 w-full border border-foreground bg-transparent text-foreground hover:bg-foreground hover:text-background"
-        productId={product.id}
-        name={product.name}
-        priceMinor={product.price_minor}
-        imageUrl={product.image_url}
-      />
+      <Link href={`/products/${product.slug}`} className="flex flex-1 flex-col focus-visible:outline-none">
+        <div className="relative aspect-square overflow-hidden bg-muted">
+          <Image
+            src={product.imageUrl}
+            alt={product.name}
+            fill
+            sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
+            className="object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+            unoptimized={product.imageUrl.endsWith(".svg")}
+          />
+          {!product.inStock && (
+            <span className="absolute top-2 left-2 bg-foreground px-2 py-1 text-xs font-semibold text-background uppercase">
+              Sold out
+            </span>
+          )}
+        </div>
+        <div className="flex flex-1 flex-col gap-1 pt-3">
+          <span className="text-xs tracking-wide text-muted-foreground uppercase">{categoryLabel(product.category)}</span>
+          <h3 className="text-[15px] leading-snug font-semibold group-hover:underline">{product.name}</h3>
+          <div className="mt-auto flex items-center justify-between gap-2 pt-2">
+            <p className="text-lg font-bold tabular-nums">{formatVnd(product.priceMinor)}</p>
+            <ul className="flex gap-1" aria-label={`${product.colors.length} colours`}>
+              {product.colors.map((color) => (
+                <li
+                  key={color.name}
+                  title={color.name}
+                  className="size-3.5 rounded-full border border-foreground/20"
+                  style={{ backgroundColor: color.hex }}
+                />
+              ))}
+            </ul>
+          </div>
+        </div>
+      </Link>
     </article>
   );
 }
