@@ -3,6 +3,7 @@ import { OctaApiError, OctaSdkError, type ReverseTransactionResponse } from "@oc
 import { customerErrorResponse, requireMember } from "@/lib/octap/customer";
 import { isDefiniteFailure, recordOp } from "@/lib/octap/ops";
 import { getOctapClient } from "@/lib/octap/server";
+import { releaseOrderStock } from "@/lib/orders/service";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -121,6 +122,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
     if (!order) return fail(404, "not_found", "Order not found.");
 
     if (order.status === "refunded") {
+      // A refund that stopped after marking the order gives the stock back now; otherwise a no-op.
+      await releaseOrderStock(orderId);
       const body: RefundResponse = {
         orderId,
         status: "refunded",
@@ -187,6 +190,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
       .eq("id", orderId)
       .eq("status", "paid");
     if (updateError) throw new Error(updateError.message);
+    // The goods come back: their stock returns (once, however often the refund is retried).
+    await releaseOrderStock(orderId);
 
     const body: RefundResponse = { orderId, status: "refunded", alreadyRefunded: false, reversal, redemptionReversal };
     return Response.json(body);

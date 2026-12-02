@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getVnpayEnv } from "@/lib/env";
-import { markPaidAndEarn, type OrderRow } from "@/lib/orders/service";
+import { markPaidAndEarn, releaseOrderStock, type OrderRow } from "@/lib/orders/service";
 import { IPN_REPLY, readResult, verifySignature, vnpParams, type IpnReply } from "@/lib/payments/vnpay-sign";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
@@ -36,12 +36,13 @@ export async function handleVnpayIpn(query: URLSearchParams): Promise<IpnReply> 
   const db = getSupabaseAdmin();
   const { data: order, error } = await db
     .from("orders")
-    .select("id, status, total_paid_minor, payment_provider")
+    .select("id, status, charge_minor, payment_provider")
     .eq("id", result.orderId)
-    .maybeSingle<Pick<OrderRow, "id" | "status" | "total_paid_minor" | "payment_provider">>();
+    .maybeSingle<Pick<OrderRow, "id" | "status" | "charge_minor" | "payment_provider">>();
   if (error) throw new Error(`Could not load order ${result.orderId}: ${error.message}`);
   if (!order || order.payment_provider !== "vnpay") return IPN_REPLY.orderNotFound;
-  if (result.amountMinor !== order.total_paid_minor) return IPN_REPLY.invalidAmount;
+  // VNPay charged the goods after any points discount plus shipping (`charge_minor`).
+  if (result.amountMinor !== order.charge_minor) return IPN_REPLY.invalidAmount;
 
   if (order.status !== "awaiting_payment") {
     if (order.status === "paid") await markPaidAndEarn(order.id);
@@ -67,5 +68,7 @@ export async function handleVnpayIpn(query: URLSearchParams): Promise<IpnReply> 
     .eq("id", order.id)
     .eq("status", "awaiting_payment");
   if (failError) throw new Error(`Could not mark order ${order.id} payment_failed: ${failError.message}`);
+  // The order took its stock when the customer paid; nothing was sold, so it goes back.
+  await releaseOrderStock(order.id);
   return IPN_REPLY.ok;
 }
