@@ -11,9 +11,10 @@ interface AddToCartButtonProps {
   name: string;
   priceMinor: number;
   imageUrl: string;
+  className?: string;
 }
 
-export function AddToCartButton(props: AddToCartButtonProps) {
+export function AddToCartButton({ className, ...props }: AddToCartButtonProps) {
   const { lines } = useCart();
   const [added, setAdded] = useState(false);
   const inCart = lines.find((line) => line.productId === props.productId)?.qty ?? 0;
@@ -28,6 +29,7 @@ export function AddToCartButton(props: AddToCartButtonProps) {
   return (
     <Button
       size="sm"
+      className={className}
       variant={added ? "secondary" : "default"}
       disabled={full}
       onClick={() => {

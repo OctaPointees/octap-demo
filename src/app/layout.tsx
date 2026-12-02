@@ -35,8 +35,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Providers>
           <SiteHeader />
           <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">{children}</main>
-          <footer className="border-t py-6 text-center text-xs text-muted-foreground">
-            Thread &amp; Co. is a fictional store that demonstrates the OctaP loyalty API.
+          <footer className="bg-ink text-white/70">
+            <div className="mx-auto flex w-full max-w-6xl flex-col gap-1 px-4 py-8 text-xs sm:flex-row sm:justify-between sm:px-6">
+              <span className="font-heading text-sm font-extrabold tracking-tight text-white uppercase">
+                Thread &amp; Co.
+              </span>
+              <span>A fictional store that demonstrates the OctaP loyalty API.</span>
+            </div>
           </footer>
           <InspectorSlot />
         </Providers>
