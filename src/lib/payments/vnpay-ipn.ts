@@ -46,6 +46,18 @@ export async function handleVnpayIpn(query: URLSearchParams): Promise<IpnReply> 
 
   if (order.status !== "awaiting_payment") {
     if (order.status === "paid") await markPaidAndEarn(order.id);
+    if (order.status === "payment_failed" && result.success) {
+      // Paid after the store gave up on it (release_stale_holds, 30 minutes): the customer was
+      // charged for an order that shows failed and has no stock. Keep VNPay's reference and say
+      // so loudly, so the money can be refunded by hand in the merchant portal.
+      if (result.transactionNo && result.transactionNo !== "0") {
+        await db.from("orders").update({ payment_ref: result.transactionNo }).eq("id", order.id).is("payment_ref", null);
+      }
+      console.error(
+        `VNPay confirmed a payment for order ${order.id} after it was released as payment_failed ` +
+          `(VNPay ref ${result.transactionNo ?? "unknown"}, ${order.charge_minor} VND): refund it by hand.`,
+      );
+    }
     return IPN_REPLY.alreadyConfirmed;
   }
 

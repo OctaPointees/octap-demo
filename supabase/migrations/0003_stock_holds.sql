@@ -11,8 +11,9 @@
 -- hold_order_stock: takes a pending order's stock without moving the order
 -- ---------------------------------------------------------------------------
 -- Returns 'held' when the order holds its stock (now or already), or the order's status when it
--- is no longer pending. Raises out_of_stock (variant in the detail) and changes nothing when a
--- line can't be covered.
+-- is no longer pending. Holding again restarts the hold's clock, so a customer who comes back to
+-- sign the voucher keeps the goods while signing. Raises out_of_stock (variant in the detail) and
+-- changes nothing when a line can't be covered.
 create function public.hold_order_stock(p_order_id uuid) returns text
   language plpgsql
   set search_path = ''
@@ -31,6 +32,7 @@ begin
     return v_status;
   end if;
   if v_reserved is not null then
+    update public.orders set stock_reserved_at = now() where id = p_order_id;
     return 'held';
   end if;
 

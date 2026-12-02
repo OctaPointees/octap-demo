@@ -355,4 +355,15 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     expect(byId.get(atProvider.id)).toMatchObject({ status: "payment_failed", stock_reserved_at: null });
     expect(byId.get(recent.id)?.stock_reserved_at).not.toBeNull();
   });
+  it("restarts a hold's clock when Pay holds again, so a customer back to sign keeps the goods", async () => {
+    const order = await place();
+    await db.rpc("hold_order_stock", { p_order_id: order.id });
+    const ago = new Date(Date.now() - 14 * 60_000).toISOString();
+    await db.from("orders").update({ stock_reserved_at: ago }).eq("id", order.id);
+    await db.rpc("hold_order_stock", { p_order_id: order.id });
+    const { data } = await db.from("orders").select("stock_reserved_at").eq("id", order.id).single<{ stock_reserved_at: string }>();
+    expect(Date.parse(data!.stock_reserved_at)).toBeGreaterThan(Date.now() - 60_000);
+    // still taken once
+    expect(await stock()).toBe(0);
+  });
 });
