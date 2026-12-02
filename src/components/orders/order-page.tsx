@@ -1,5 +1,6 @@
 "use client";
 
+import { OctapAuthError } from "@octap/browser-sdk";
 import { CreditCard, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,6 +11,7 @@ import { EarnNotice } from "@/components/orders/earn-notice";
 import { OrderTimeline } from "@/components/orders/order-timeline";
 import { RedeemPanel } from "@/components/orders/redeem-panel";
 import { RefundButton } from "@/components/orders/refund-button";
+import { spendOrderVoucher } from "@/components/orders/spend-order-voucher";
 import { VoucherPanel } from "@/components/orders/voucher-panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +25,7 @@ import type { OrderView, PayResponse } from "@/lib/orders/types";
 import { formatPoints } from "@/lib/points";
 
 const POLL_MS = 3000;
+const SIGN_IN_AGAIN = new Set(["not-signed-in", "session-expired", "token-expired"]);
 
 
 function needsPolling(order: OrderView): boolean {
@@ -49,12 +52,14 @@ export function OrderPage({ orderId }: { orderId: string }) {
 }
 
 function SignedInOrder({ orderId }: { orderId: string }) {
-  const { expireSession } = useAuth();
+  const { auth, expireSession } = useAuth();
   const { refresh: refreshMember } = useMember();
   const [order, setOrder] = useState<OrderView | null>(null);
   const [loadError, setLoadError] = useState<{ status: number | null; message: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
+  // Pay with a selected voucher first signs its use, then confirms it on-chain, then pays
+  const [payStep, setPayStep] = useState<"signing" | "confirming" | "paying">("paying");
   // a points redemption under way holds back payment, so the total can't change after paying
   const [redeeming, setRedeeming] = useState(false);
   const [usingVoucher, setUsingVoucher] = useState(false);
@@ -116,6 +121,11 @@ function SignedInOrder({ orderId }: { orderId: string }) {
     setPaying(true);
     setActionError(null);
     try {
+      if (order?.voucher?.state === "selected") {
+        if (!auth) throw new Error("Sign in again to use the voucher.");
+        setOrder(await spendOrderVoucher(auth, orderId, setPayStep));
+      }
+      setPayStep("paying");
       const result = await api.post<PayResponse>(`/api/orders/${orderId}/pay`);
       if (result.redirectUrl) {
         window.location.assign(result.redirectUrl);
@@ -124,12 +134,14 @@ function SignedInOrder({ orderId }: { orderId: string }) {
       setOrder(result.order);
       void refreshMember();
     } catch (error) {
+      if (error instanceof OctapAuthError && SIGN_IN_AGAIN.has(error.code)) expireSession();
       handleError(error);
       setActionError(messageOf(error));
       load();
     } finally {
       inFlight.current = false;
       setPaying(false);
+      setPayStep("paying");
     }
   }
 
@@ -226,7 +238,9 @@ function SignedInOrder({ orderId }: { orderId: string }) {
             </div>
             {order.voucher && (
               <div className="flex justify-between">
-                <dt className="text-muted-foreground">Voucher ({order.voucher.title})</dt>
+                <dt className="text-muted-foreground">
+                  Voucher ({order.voucher.title}){order.voucher.state === "selected" && order.status === "pending" && " · used when you pay"}
+                </dt>
                 <dd className="tabular-nums">−{formatVnd(order.voucher.discountMinor)}</dd>
               </div>
             )}
@@ -259,10 +273,11 @@ function SignedInOrder({ orderId }: { orderId: string }) {
         </CardContent>
         {canPay && (
           <CardFooter className="flex-col items-stretch gap-3">
-            {order.status === "pending" && order.discountMinor === 0 && !order.voucher && (
-              <VoucherPanel orderId={order.id} onApplied={setOrder} onBusyChange={setUsingVoucher} />
+            {/* a voucher is chosen before points; a chosen one can be removed until Pay uses it */}
+            {order.status === "pending" &&
+              (order.voucher?.state === "selected" || (order.discountMinor === 0 && !order.voucher)) && (
+              <VoucherPanel order={order} onChange={setOrder} onBusyChange={setUsingVoucher} disabled={paying} />
             )}
-            {/* hidden while a voucher is being used: points applied meanwhile would leave it unapplied */}
             {order.status === "pending" && order.discountMinor === 0 && !usingVoucher && (
               <RedeemPanel
                 // a voucher changes what points can cover: start the panel over
@@ -275,7 +290,11 @@ function SignedInOrder({ orderId }: { orderId: string }) {
             <Button size="lg" onClick={() => void pay()} disabled={paying || redeeming || usingVoucher}>
               {paying ? <Loader2 className="animate-spin" aria-hidden /> : <CreditCard aria-hidden />}
               {paying
-                ? "Paying…"
+                ? payStep === "signing"
+                  ? "Using your voucher…"
+                  : payStep === "confirming"
+                    ? "Confirming voucher on-chain…"
+                    : "Paying…"
                 : order.status === "awaiting_payment"
                   ? "Resume payment"
                   : `Pay ${formatVnd(order.chargeMinor)}`}

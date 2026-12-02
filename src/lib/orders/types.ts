@@ -66,8 +66,11 @@ export interface OrderView {
   subtotalMinor: number;
   pointsRedeemed: number;
   discountMinor: number;
-  /** A voucher used at checkout; applied before points, never to the shipping fee. */
-  voucher: { ownershipId: string; title: string; discountMinor: number } | null;
+  /**
+   * A voucher at checkout; applied before points, never to the shipping fee. `selected` already
+   * discounts the order and is used on chain (signed) when the customer pays.
+   */
+  voucher: { ownershipId: string; title: string; discountMinor: number; state: "selected" | "used" } | null;
   /** The goods total after the voucher and points discounts: what points are earned on. */
   totalPaidMinor: number;
   /** The flat shipping fee. It is paid, but earns no points. */

@@ -51,13 +51,14 @@ export interface OrderRow {
   voucher_ownership_id: string | null;
   voucher_title: string | null;
   voucher_discount_minor: number;
+  voucher_state: "selected" | "used" | null;
   payment_provider: string | null;
   payment_ref: string | null;
   created_at: string;
 }
 
 const ORDER_COLUMNS =
-  "id, member_id, status, subtotal_minor, points_redeemed, discount_minor, total_paid_minor, shipping_minor, charge_minor, recipient_name, recipient_phone, shipping_address, voucher_ownership_id, voucher_title, voucher_discount_minor, payment_provider, payment_ref, created_at";
+  "id, member_id, status, subtotal_minor, points_redeemed, discount_minor, total_paid_minor, shipping_minor, charge_minor, recipient_name, recipient_phone, shipping_address, voucher_ownership_id, voucher_title, voucher_discount_minor, voucher_state, payment_provider, payment_ref, created_at";
 
 const MAX_LINES = 20;
 const MAX_QTY = 10;
@@ -261,10 +262,13 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
 
   // a signed redemption still settling could change the total after payment
   if (order.status === "pending") await assertNoRedemptionInFlight(order);
-  // a voucher signed for this order but never applied is applied now, before the total is charged
-  if (order.status === "pending") {
+  // a selected voucher must be used on chain (signed when paying) before the total is charged
+  if (order.status === "pending" && order.voucher_state === "selected") {
     await settleOrderVoucher(order);
     order = await reloadOrder(order.id);
+    if (order.voucher_state === "selected") {
+      throw new OrderError(409, "voucher_unsigned", "Confirm the voucher before paying, or remove it.");
+    }
   }
 
   if (order.status === "pending") {
@@ -572,7 +576,12 @@ function buildView(
     discountMinor: order.discount_minor,
     totalPaidMinor: order.total_paid_minor,
     voucher: order.voucher_ownership_id
-      ? { ownershipId: order.voucher_ownership_id, title: order.voucher_title ?? "Voucher", discountMinor: order.voucher_discount_minor }
+      ? {
+          ownershipId: order.voucher_ownership_id,
+          title: order.voucher_title ?? "Voucher",
+          discountMinor: order.voucher_discount_minor,
+          state: order.voucher_state ?? "selected",
+        }
       : null,
     shippingMinor: order.shipping_minor,
     chargeMinor: order.charge_minor,

@@ -14,10 +14,17 @@ import type { UseView } from "@/lib/rewards/types";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 /**
- * A voucher used at checkout (OCT-399). OctaP marks the voucher used on Sui, signed by the
- * customer; the store applies the benefit to this order. Core's use request carries no order, so
- * the store binds the voucher to the order itself, and a unique index lets it discount one order
- * at most. A voucher comes before points and never discounts the shipping fee.
+ * A voucher at checkout (OCT-399), in two steps so it is never spent on an order nobody pays:
+ *
+ * 1. The customer **selects** a voucher: the order is discounted at once (`voucher_state =
+ *    'selected'`), nothing is signed, and it can still be removed.
+ * 2. On **Pay**, the customer's device signs its use; once OctaP marks it used on Sui (REDEEMED),
+ *    the store **confirms** it on the order (`'used'`) and only then takes the payment.
+ *
+ * Core's use request carries no order, so the store binds the voucher to the order itself: it only
+ * confirms a voucher whose use was prepared for this order (an `octap_ops` row), and a unique index
+ * lets a voucher be used on one order at most. A voucher comes before points and never discounts
+ * the shipping fee.
  */
 
 const num = (value: unknown): number | null => {
@@ -63,7 +70,8 @@ function closedReason(order: OrderRow): string | null {
 /** The customer's vouchers that are ready to use, and what each takes off this order. */
 export async function getOrderVoucherQuote(orderId: string, memberId: string): Promise<OrderVoucherQuote> {
   const order = await loadOrder(orderId, memberId);
-  if (order.voucher_ownership_id) return { state: "applied", options: [] };
+  if (order.voucher_state === "used") return { state: "applied", options: [] };
+  if (order.voucher_state === "selected") return { state: "selected", options: [] };
   if (closedReason(order)) return { state: "closed", options: [] };
 
   const owned = await getOctapClient().listMemberVouchers(memberId);
@@ -85,28 +93,104 @@ export async function getOrderVoucherQuote(orderId: string, memberId: string): P
   return { state: "open", options };
 }
 
-/**
- * Prepares the use of `serialCode` for this order: the bytes the customer's device signs. Nothing
- * is discounted yet; `applyOrderVoucher` does that once the chain has marked the voucher used.
- */
-export async function prepareOrderVoucher(orderId: string, memberId: string, body: unknown): Promise<UseView> {
+/** `{ serialCode }`: puts that voucher's discount on the order without using it yet. */
+export async function selectOrderVoucher(orderId: string, memberId: string, body: unknown): Promise<OrderView> {
   const serialCode = (body as { serialCode?: unknown } | null)?.serialCode;
   if (!isSerialCode(serialCode)) throw new OrderError(400, "invalid_request", "Choose a voucher.");
   const order = await loadOrder(orderId, memberId);
-  if (order.voucher_ownership_id) throw new OrderError(409, "voucher_applied", "This order already has a voucher.");
+  if (order.voucher_state) throw new OrderError(409, "voucher_applied", "This order already has a voucher. Remove it first.");
   const closed = closedReason(order);
   if (closed) throw new OrderError(409, "voucher_closed", closed);
   // a points approval still settling could change the total under the voucher
   await assertNoRedemptionInFlight(order);
 
-  const client = getOctapClient();
-  const voucher = (await client.listMemberVouchers(memberId)).find((o) => o.serialCode === serialCode);
+  const voucher = (await getOctapClient().listMemberVouchers(memberId)).find((o) => o.serialCode === serialCode);
   if (!voucher || voucher.status !== "AVAILABLE") {
     throw new OrderError(404, "voucher_not_found", "You don't hold a voucher with that code that's ready to use.");
   }
   const check = voucherDiscount(voucher.voucher, order.subtotal_minor);
   if (!check.ok) throw new OrderError(409, "voucher_not_eligible", check.reason);
 
+  const { data, error } = await getSupabaseAdmin()
+    .from("orders")
+    .update({
+      voucher_ownership_id: voucher.id,
+      voucher_title: voucher.voucher?.title ?? "Voucher",
+      voucher_discount_minor: check.discountMinor,
+      voucher_state: "selected",
+      total_paid_minor: Math.max(0, order.subtotal_minor - check.discountMinor),
+    })
+    .eq("id", order.id)
+    .eq("status", "pending")
+    .eq("discount_minor", 0)
+    .is("voucher_state", null)
+    .select("id");
+  if (error) throw new Error(`Could not select the voucher on order ${order.id}: ${error.message}`);
+  if (!data || data.length === 0) throw new OrderError(409, "voucher_closed", "The order changed. Reload it and try again.");
+  return getOrderView(order.id);
+}
+
+/**
+ * Takes a selected voucher off the order; the total goes back up (points stay as they are). A
+ * voucher whose use for this order already went through on chain is confirmed instead, since it
+ * can't be given back.
+ */
+export async function removeOrderVoucher(orderId: string, memberId: string): Promise<OrderView> {
+  const order = await loadOrder(orderId, memberId);
+  if (order.voucher_state === "used") throw new OrderError(409, "voucher_used", "This voucher is already used on this order.");
+  if (order.voucher_state !== "selected") return getOrderView(order.id);
+  if (order.status !== "pending") throw new OrderError(409, "voucher_closed", "A voucher can only be changed before payment.");
+
+  if (await usedForThisOrder(order)) {
+    try {
+      await confirmUsed(order);
+      throw new OrderError(409, "voucher_used", "This voucher was already used on this order, so it stays on it.");
+    } catch (error) {
+      // it is already used on another order: this one simply drops it
+      if (!(error instanceof OrderError && error.code === "voucher_used_elsewhere")) throw error;
+    }
+  }
+  const { data, error } = await getSupabaseAdmin()
+    .from("orders")
+    .update({
+      voucher_ownership_id: null,
+      voucher_title: null,
+      voucher_discount_minor: 0,
+      voucher_state: null,
+      total_paid_minor: Math.max(0, order.subtotal_minor - order.discount_minor),
+    })
+    .eq("id", order.id)
+    .eq("status", "pending")
+    .eq("voucher_state", "selected")
+    .select("id");
+  if (error) throw new Error(`Could not remove the voucher from order ${order.id}: ${error.message}`);
+  if (!data || data.length === 0) throw new OrderError(409, "voucher_closed", "The order changed. Reload it and try again.");
+  return getOrderView(order.id);
+}
+
+/**
+ * On Pay: prepares the use of the order's selected voucher, the bytes the customer's device signs.
+ * `use: null` when its use for this order already went through (a retry): confirm it next.
+ */
+export async function prepareOrderVoucher(orderId: string, memberId: string): Promise<{ use: UseView | null }> {
+  const order = await loadOrder(orderId, memberId);
+  if (order.voucher_state !== "selected" || !order.voucher_ownership_id) {
+    throw new OrderError(409, "voucher_not_selected", "Choose a voucher first.");
+  }
+  if (order.status !== "pending") throw new OrderError(409, "voucher_closed", "A voucher can only be used before payment.");
+
+  const client = getOctapClient();
+  const voucher = (await client.listMemberVouchers(memberId)).find((o) => o.id === order.voucher_ownership_id);
+  if (!voucher) throw new OrderError(404, "voucher_not_found", "You no longer hold this voucher. Remove it to pay.");
+  if (voucher.status === "REDEEMED") {
+    if (await usedForThisOrder(order)) return { use: null };
+    throw new OrderError(409, "voucher_used_elsewhere", "This voucher was already used. Remove it to pay.");
+  }
+  if (voucher.status !== "AVAILABLE") {
+    throw new OrderError(409, "voucher_unavailable", "This voucher can't be used anymore. Remove it to pay.");
+  }
+
+  const serialCode = voucher.serialCode;
   const prepare = (idempotencyKey: string) =>
     recordOp<PrepareVoucherUseResponse>(
       "voucher_use",
@@ -125,91 +209,75 @@ export async function prepareOrderVoucher(orderId: string, memberId: string, bod
     key = nextVoucherUseKey(key);
     use = await prepare(key);
   }
-  if (use.status === "REDEEMED") throw new OrderError(409, "already_used", "This voucher was already used.");
+  if (use.status === "REDEEMED") return { use: null };
   if (!use.digest || !use.transactionBytes) {
     throw new OrderError(409, "in_progress", "This voucher is still being confirmed. Try again in a moment.");
   }
   return {
-    ownershipId: use.voucherOwnershipId,
-    serialCode: use.serialCode,
-    title: use.voucherTitle,
-    discountType: use.discountType ?? null,
-    discountValue: use.discountValue ?? null,
-    digest: use.digest,
-    transactionBytes: use.transactionBytes,
+    use: {
+      ownershipId: use.voucherOwnershipId,
+      serialCode: use.serialCode,
+      title: use.voucherTitle,
+      discountType: use.discountType ?? null,
+      discountValue: use.discountValue ?? null,
+      digest: use.digest,
+      transactionBytes: use.transactionBytes,
+    },
   };
 }
 
 /**
- * Puts a used voucher's discount on the order. Only once the chain has marked it used
- * (REDEEMED), only on a pending order without a voucher or points, and only one order per
- * voucher (a unique index). Calling it again for the same voucher returns the order as it is.
+ * After signing: marks the order's voucher used once the chain says so. 409 `confirming` while it
+ * doesn't yet (the browser asks again). Calling it again after that returns the order as it is.
  */
-export async function applyOrderVoucher(orderId: string, memberId: string, body: unknown): Promise<OrderView> {
-  const ownershipId = (body as { ownershipId?: unknown } | null)?.ownershipId;
-  if (typeof ownershipId !== "string" || !ownershipId) throw new OrderError(400, "invalid_request", "Choose a voucher.");
+export async function confirmOrderVoucher(orderId: string, memberId: string): Promise<OrderView> {
   const order = await loadOrder(orderId, memberId);
-  if (order.voucher_ownership_id === ownershipId) return getOrderView(order.id);
-
-  const voucher = (await getOctapClient().listMemberVouchers(memberId)).find((o) => o.id === ownershipId);
-  if (!voucher) throw new OrderError(404, "voucher_not_found", "You don't hold that voucher.");
-  if (voucher.status !== "REDEEMED") {
+  if (order.voucher_state === "used") return getOrderView(order.id);
+  if (order.voucher_state !== "selected") throw new OrderError(409, "voucher_not_selected", "Choose a voucher first.");
+  if (!(await usedForThisOrder(order))) {
     throw new OrderError(409, "confirming", "The voucher is still being confirmed on-chain. Try again in a moment.");
   }
-  await applyUsedVoucher(order, voucher);
+  await confirmUsed(order);
   return getOrderView(order.id);
 }
 
-async function applyUsedVoucher(order: OrderRow, voucher: VoucherOwnershipDto): Promise<void> {
-  if (order.voucher_ownership_id) throw new OrderError(409, "voucher_applied", "This order already has a voucher.");
-  const closed = closedReason(order);
-  if (closed) throw new OrderError(409, "voucher_closed", closed);
-  const check = voucherDiscount(voucher.voucher, order.subtotal_minor);
-  if (!check.ok) throw new OrderError(409, "voucher_not_eligible", check.reason);
+/**
+ * Whether the order's selected voucher is used on chain through a use prepared for this order.
+ * The second half keeps a voucher used for another order from being confirmed here.
+ */
+async function usedForThisOrder(order: OrderRow): Promise<boolean> {
+  if (!order.voucher_ownership_id) return false;
+  const { data: ops, error } = await getSupabaseAdmin()
+    .from("octap_ops")
+    .select("id")
+    .eq("order_id", order.id)
+    .eq("kind", "voucher_use")
+    .eq("voucher_ownership_id", order.voucher_ownership_id)
+    .limit(1);
+  if (error) throw new Error(`Could not read the vouchers of order ${order.id}: ${error.message}`);
+  if (!ops || ops.length === 0) return false;
+  const voucher = (await getOctapClient().listMemberVouchers(order.member_id)).find(
+    (o) => o.id === order.voucher_ownership_id,
+  );
+  return voucher?.status === "REDEEMED";
+}
 
-  const { data, error } = await getSupabaseAdmin()
+async function confirmUsed(order: OrderRow): Promise<void> {
+  const { error } = await getSupabaseAdmin()
     .from("orders")
-    .update({
-      voucher_ownership_id: voucher.id,
-      voucher_title: voucher.voucher?.title ?? "Voucher",
-      voucher_discount_minor: check.discountMinor,
-      total_paid_minor: Math.max(0, order.subtotal_minor - check.discountMinor),
-    })
+    .update({ voucher_state: "used" })
     .eq("id", order.id)
-    .eq("status", "pending")
-    .eq("discount_minor", 0)
-    .is("voucher_ownership_id", null)
-    .select("id");
-  // 23505: the unique index, so this voucher already discounts another order
+    .eq("voucher_state", "selected");
+  // 23505: the unique index, so this voucher is already used on another order
   if (error?.code === "23505") throw new OrderError(409, "voucher_used_elsewhere", "This voucher was used on another order.");
-  if (error) throw new Error(`Could not apply the voucher to order ${order.id}: ${error.message}`);
-  if (!data || data.length === 0) throw new OrderError(409, "voucher_closed", "The order changed. Reload it and try again.");
+  if (error) throw new Error(`Could not confirm the voucher on order ${order.id}: ${error.message}`);
 }
 
 /**
- * Before paying: a voucher the customer signed for this order but that was never applied (the page
- * closed in between) is applied now, so a used voucher is never lost on an order it was meant for.
- * An unsigned one is left alone: the voucher was not used.
+ * Before paying: a selected voucher whose use for this order went through but was never confirmed
+ * (the page closed in between) is confirmed now. Otherwise it stays selected and payment waits.
  */
 export async function settleOrderVoucher(order: OrderRow): Promise<void> {
-  if (order.voucher_ownership_id || order.status !== "pending" || order.discount_minor > 0) return;
-  const { data: ops, error } = await getSupabaseAdmin()
-    .from("octap_ops")
-    .select("voucher_ownership_id")
-    .eq("order_id", order.id)
-    .eq("kind", "voucher_use")
-    .not("voucher_ownership_id", "is", null);
-  if (error) throw new Error(`Could not read the vouchers of order ${order.id}: ${error.message}`);
-  const ids = new Set((ops ?? []).map((op) => op.voucher_ownership_id as string));
-  if (ids.size === 0) return;
-  const used = (await getOctapClient().listMemberVouchers(order.member_id)).find(
-    (o) => ids.has(o.id) && o.status === "REDEEMED",
-  );
-  if (!used) return;
-  try {
-    await applyUsedVoucher(order, used);
-  } catch (error) {
-    // already on another order, or no longer eligible: pay as the order stands
-    if (!(error instanceof OrderError)) throw error;
-  }
+  if (order.voucher_state !== "selected" || order.status !== "pending") return;
+  if (await usedForThisOrder(order)) await confirmUsed(order);
 }

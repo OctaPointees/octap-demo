@@ -185,57 +185,85 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     for (const o of others ?? []) expect(ids).not.toContain(o.id);
     expect(list.find((o) => o.id === first.id)).toMatchObject({ chargeMinor: 230_000, itemCount: 1, firstItemName: "Áo thử" });
   });
-  it("applies a used voucher before points, and earns on what the goods cost after it", async () => {
+  /** The use the store prepared for `orderId` (what `prepareOrderVoucher` records). */
+  const preparedUse = (orderId: string, ownership: string) =>
+    db.from("octap_ops").insert({
+      order_id: orderId,
+      member_id: member,
+      kind: "voucher_use",
+      idempotency_key: `use-test-${orderId}`,
+      voucher_ownership_id: ownership,
+      status: "PENDING",
+      request: {},
+    });
+
+  it("discounts on selection without using the voucher, and can take it off again", async () => {
     const order = await place();
     const ownership = randomUUID();
     vouchers.push(usedVoucher(ownership, "AVAILABLE"));
     const voucher = await import("@/lib/orders/voucher");
-    // signed but not yet marked used on chain: the browser is told to ask again
-    await expect(voucher.applyOrderVoucher(order.id, member, { ownershipId: ownership })).rejects.toMatchObject({
-      status: 409,
-      code: "confirming",
-    });
-    vouchers[0] = usedVoucher(ownership, "REDEEMED");
-    const applied = await voucher.applyOrderVoucher(order.id, member, { ownershipId: ownership });
-    expect(applied).toMatchObject({
-      voucher: { ownershipId: ownership, discountMinor: 20_000 },
+    const selected = await voucher.selectOrderVoucher(order.id, member, { serialCode: `TEST-${ownership}` });
+    expect(selected).toMatchObject({
+      voucher: { ownershipId: ownership, discountMinor: 20_000, state: "selected" },
       totalPaidMinor: 180_000,
       chargeMinor: 210_000,
     });
-    // applying it again is a no-op
-    await voucher.applyOrderVoucher(order.id, member, { ownershipId: ownership });
+    // not used on chain yet: payment waits for it
+    await expect(service.payOrder(order.id, member)).rejects.toMatchObject({ status: 409, code: "voucher_unsigned" });
+    expect(await stock()).toBe(1);
+    const removed = await voucher.removeOrderVoucher(order.id, member);
+    expect(removed).toMatchObject({ voucher: null, totalPaidMinor: 200_000, chargeMinor: 230_000 });
+  });
+
+  it("confirms the voucher only once used on chain for this order, then earns on the discounted goods", async () => {
+    const order = await place();
+    const ownership = randomUUID();
+    vouchers.push(usedVoucher(ownership, "AVAILABLE"));
+    const voucher = await import("@/lib/orders/voucher");
+    await voucher.selectOrderVoucher(order.id, member, { serialCode: `TEST-${ownership}` });
+    await preparedUse(order.id, ownership);
+    // signed but not yet marked used on chain: the browser asks again
+    await expect(voucher.confirmOrderVoucher(order.id, member)).rejects.toMatchObject({ status: 409, code: "confirming" });
+    vouchers[0] = usedVoucher(ownership, "REDEEMED");
+    expect(await voucher.confirmOrderVoucher(order.id, member)).toMatchObject({ voucher: { state: "used" } });
+    // confirming again is a no-op, and a used voucher can't be removed
+    await voucher.confirmOrderVoucher(order.id, member);
+    await expect(voucher.removeOrderVoucher(order.id, member)).rejects.toMatchObject({ code: "voucher_used" });
     const { order: paid } = await service.payOrder(order.id, member);
     expect(paid.chargeMinor).toBe(210_000);
     expect(earns).toEqual([{ idempotencyKey: `earn-${order.id}`, purchaseAmount: 180_000 }]);
   });
 
-  it("lets one voucher discount one order only", async () => {
+  it("never confirms a voucher whose use was prepared for another order", async () => {
     const [a, b] = await Promise.all([place(member), place(member)]);
     const ownership = randomUUID();
-    vouchers.push(usedVoucher(ownership, "REDEEMED"));
+    vouchers.push(usedVoucher(ownership, "AVAILABLE"));
     const voucher = await import("@/lib/orders/voucher");
-    await voucher.applyOrderVoucher(a.id, member, { ownershipId: ownership });
-    await expect(voucher.applyOrderVoucher(b.id, member, { ownershipId: ownership })).rejects.toMatchObject({
-      status: 409,
-      code: "voucher_used_elsewhere",
-    });
+    // two unpaid orders may both have it selected
+    await voucher.selectOrderVoucher(a.id, member, { serialCode: `TEST-${ownership}` });
+    await voucher.selectOrderVoucher(b.id, member, { serialCode: `TEST-${ownership}` });
+    await preparedUse(a.id, ownership);
+    vouchers[0] = usedVoucher(ownership, "REDEEMED");
+    await voucher.confirmOrderVoucher(a.id, member);
+    await expect(voucher.confirmOrderVoucher(b.id, member)).rejects.toMatchObject({ code: "confirming" });
+    await expect(service.payOrder(b.id, member)).rejects.toMatchObject({ code: "voucher_unsigned" });
+    // and even with a use recorded for b, the unique index keeps it on one order
+    await preparedUse(b.id, ownership);
+    await expect(voucher.confirmOrderVoucher(b.id, member)).rejects.toMatchObject({ code: "voucher_used_elsewhere" });
+    // b can drop it and pay full price
+    expect(await voucher.removeOrderVoucher(b.id, member)).toMatchObject({ voucher: null, totalPaidMinor: 200_000 });
   });
 
-  it("applies a voucher signed for the order but never applied, when paying", async () => {
+  it("confirms a voucher used for the order but never confirmed, when paying", async () => {
     const order = await place();
     const ownership = randomUUID();
-    vouchers.push(usedVoucher(ownership, "REDEEMED"));
-    // the page closed after signing: only the op recorded for this order remains
-    await db.from("octap_ops").insert({
-      order_id: order.id,
-      member_id: member,
-      kind: "voucher_use",
-      idempotency_key: `use-test-${ownership}`,
-      voucher_ownership_id: ownership,
-      status: "REDEEMED",
-      request: {},
-    });
+    vouchers.push(usedVoucher(ownership, "AVAILABLE"));
+    const voucher = await import("@/lib/orders/voucher");
+    await voucher.selectOrderVoucher(order.id, member, { serialCode: `TEST-${ownership}` });
+    // the page closed after signing: only the use recorded for this order remains
+    await preparedUse(order.id, ownership);
+    vouchers[0] = usedVoucher(ownership, "REDEEMED");
     const { order: paid } = await service.payOrder(order.id, member);
-    expect(paid).toMatchObject({ status: "paid", totalPaidMinor: 180_000, voucher: { ownershipId: ownership } });
+    expect(paid).toMatchObject({ status: "paid", totalPaidMinor: 180_000, voucher: { state: "used" } });
   });
 });

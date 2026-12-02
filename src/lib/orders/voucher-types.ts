@@ -13,10 +13,11 @@ export interface OrderVoucherOption {
 
 /**
  * - `open`: the order can take a voucher.
- * - `applied`: it has one.
+ * - `selected`: it has one that is used when paying (removable until then).
+ * - `applied`: it has one, used on chain.
  * - `closed`: not anymore (paid, or points are already applied: a voucher comes first).
  */
 export interface OrderVoucherQuote {
-  state: "open" | "applied" | "closed";
+  state: "open" | "selected" | "applied" | "closed";
   options: OrderVoucherOption[];
 }

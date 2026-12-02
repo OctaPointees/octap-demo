@@ -68,14 +68,19 @@ alter table public.orders
   add column charge_minor      bigint generated always as (total_paid_minor + shipping_minor) stored,
   -- Set while the order holds stock (from start_payment until the stock is released).
   add column stock_reserved_at timestamptz,
-  -- A voucher used at checkout: applied before points, it never discounts the shipping fee.
+  -- A voucher at checkout: applied before points, it never discounts the shipping fee.
+  -- `selected` discounts the order but is not used yet: the customer signs its use when paying,
+  -- and only then is it `used`. A selected voucher can still be removed.
   add column voucher_ownership_id   text,
   add column voucher_title          text,
-  add column voucher_discount_minor bigint not null default 0 check (voucher_discount_minor >= 0);
+  add column voucher_discount_minor bigint not null default 0 check (voucher_discount_minor >= 0),
+  add column voucher_state          text check (voucher_state in ('selected', 'used')),
+  add constraint orders_voucher_pair_check
+    check ((voucher_ownership_id is null) = (voucher_state is null));
 
--- A voucher discounts one order at most.
-create unique index orders_voucher_ownership_idx on public.orders (voucher_ownership_id)
-  where voucher_ownership_id is not null;
+-- A voucher is used on one order at most (several unpaid orders may have it selected).
+create unique index orders_voucher_used_idx on public.orders (voucher_ownership_id)
+  where voucher_state = 'used';
 
 -- ---------------------------------------------------------------------------
 -- start_payment: pending → awaiting_payment, taking the stock in the same transaction
