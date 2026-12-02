@@ -107,7 +107,7 @@ A voucher the customer holds can take money off a pending order: amount off (at 
 3. VNPay's IPN (`GET /api/payments/vnpay/ipn`, server to server) is what settles the order. It checks the signature (97), the order and merchant code (01) and the amount (04). Paid → `markPaidAndEarn`; cancelled or failed → `payment_failed`, no earn. A repeat for a settled order answers 02 and earns nothing new.
 4. An order with nothing to pay (`total_paid_minor = 0`, e.g. points cover it all) never goes to VNPay: `pay` marks it paid directly, with `payment_provider = 'none'`.
 
-In the VNPay merchant portal, set the IPN URL to `<public origin>/api/payments/vnpay/ipn`. Locally that needs a tunnel; on Vercel the URL is already public.
+In the VNPay merchant portal, set the IPN URL to `<public origin>/api/payments/vnpay/ipn`. Locally that needs a tunnel; on Cloudflare Workers the URL is already public.
 
 ## Demo
 
@@ -137,26 +137,33 @@ This is a POC. A real store would close these gaps first:
 - **Points and the earn rate are set together.** OctaP's earn rate decides how many points an order earns; `POINT_VALUE_MINOR` decides what a point is worth here. At the default of 1 đồng a point, an earn rate of 5% gives back 5%. Price vouchers in the same unit: a 20,000 ₫ voucher costs 20,000 points.
 - **The Inspector is a demo tool.** It shows the signed-in customer's own OctaP calls, redacted. A real store would not show its API log to customers.
 
-## Deploy checklist (Vercel)
+## Deploy (Cloudflare Workers)
 
-The OctaP and VNPay side of this list is OCT-392, which the Owner and System Admin do on testnet. Set every value in Vercel's environment variables (Production and Preview), and in a local `.env.local` that is never committed.
+The store runs on Cloudflare Workers through [OpenNext](https://opennext.js.org/cloudflare) (`@opennextjs/cloudflare`), at `https://octap-demo.octapointees.workers.dev`. `wrangler.jsonc` names the worker and turns on `nodejs_compat`, which the OctaP routes (`runtime = "nodejs"`) need.
+
+- **Run the Workers build locally:** `npm run cf:preview`. It builds with OpenNext and serves the worker with `wrangler dev` on port 8787 (add `-- --port 3002` to `wrangler dev` to keep the sign-in origin). The local `.env.local` is used.
+- **Deploy through Workers Builds**, Cloudflare's build from GitHub: in the Cloudflare dashboard, connect the worker to this repository with the build command `npx opennextjs-cloudflare build` and the deploy command `npx opennextjs-cloudflare deploy`. Pushes to `main` deploy production, other branches get a preview URL.
+- **Don't deploy from a machine with `.env` files.** The OpenNext build bundles every `.env*` file it finds into the worker, so a local deploy would ship local secrets. `npm run cf:deploy` refuses while any is present.
+- **Variables:** `NEXT_PUBLIC_*` are read at build time, so set them as build variables in Workers Builds. Set the rest as worker secrets (dashboard → Settings → Variables and Secrets, or `npx wrangler secret put <NAME>`).
+
+The OctaP and VNPay side of this list is OCT-392, which the Owner and System Admin do on testnet. In the table, `<store-url>` is the worker's URL.
 
 | Variable | Where it comes from |
 | --- | --- |
 | `NEXT_PUBLIC_OCTAP_API_URL` | OctaP Core testnet API URL, read by the browser and the server. Leave empty only for `https://api.octap.biz`. |
 | `NEXT_PUBLIC_OCTAP_ORG_ID` | the demo organization's ID |
 | `OCTAP_API_KEY` | an API key with `read` and `write` scopes, created by the Owner in the console |
-| `OCTAP_WEBHOOK_SECRET` | shown once when the Owner registers `https://<vercel-url>/api/octap/webhook` in the console |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | the hosted Supabase project, with `supabase/migrations/0001_init.sql` and `seed.sql` applied |
+| `OCTAP_WEBHOOK_SECRET` | shown once when the Owner registers `https://<store-url>/api/octap/webhook` in the console |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | the hosted Supabase project, with every migration in `supabase/migrations/` and `seed.sql` applied |
 | `POINT_VALUE_MINOR` | store value of one point in đồng (default 1). Set it with the program's earn rate: 1 đồng a point and an earn rate of 5% give back 5% of what the customer paid |
 | `PAYMENT_PROVIDER` | `vnpay` for the demo, `mock` as the fallback |
-| `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | the VNPay sandbox merchant. Set its IPN URL to `https://<vercel-url>/api/payments/vnpay/ipn` in the merchant portal. |
+| `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | the VNPay sandbox merchant. Set its IPN URL to `https://<store-url>/api/payments/vnpay/ipn` in the merchant portal. |
 | `VNPAY_URL` | the sandbox payment URL (`https://sandbox.vnpayment.vn/paymentv2/vpcpay.html`) |
-| `VNPAY_RETURN_URL` | `https://<vercel-url>/payments/vnpay/return` |
+| `VNPAY_RETURN_URL` | `https://<store-url>/payments/vnpay/return` |
 | `OCTAP_CAMPAIGN_ID` | optional: a live campaign that boosts earns |
 
 On testnet, the organization also needs everything else in OCT-392's checklist:
-- `https://<vercel-url>` in its sign-in origins (`PUT /v1/console/organizations/:id/sign-in-origins` as Owner or BD, until the console screen exists). Without it, Core refuses the sign-in popup with 403;
+- `https://<store-url>` in its sign-in origins (`PUT /v1/console/organizations/:id/sign-in-origins` as Owner or BD, until the console screen exists). Without it, Core refuses the sign-in popup with 403;
 - Core's `CUSTOMER_TOKEN_SIGNING_KEY` set, or customer sign-in and `verifyCustomer` answer 503;
 - a license covering earns, POS reserves and paid claims (otherwise 402);
 - a provisioned program;
@@ -166,6 +173,6 @@ On testnet, the organization also needs everything else in OCT-392's checklist:
 
 ## TODO (OCT-393)
 
-- [ ] Deploy to Vercel with every variable above set.
+- [ ] Deploy to Cloudflare Workers with every variable above set.
 - [ ] Two full dry runs of `docs/demo-script.md` on the deployed URL, with no manual fixes.
 - [ ] Record the backup video of a full run.

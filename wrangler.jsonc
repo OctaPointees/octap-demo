@@ -1,0 +1,19 @@
+// Cloudflare Workers deploy of the store (OCT-393), built by @opennextjs/cloudflare.
+// Secrets are not here: set them with `npx wrangler secret put <NAME>` (see the README).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "octap-demo",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-15",
+  // nodejs_compat: the OctaP routes run on the Node.js runtime (node:crypto for webhooks and VNPay)
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    // the worker calling itself, as OpenNext expects; the service name matches "name"
+    { "binding": "WORKER_SELF_REFERENCE", "service": "octap-demo" }
+  ],
+  "observability": { "enabled": true }
+}
