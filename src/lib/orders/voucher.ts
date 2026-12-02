@@ -6,7 +6,7 @@ import { formatVnd } from "@/lib/money";
 import { recordOp } from "@/lib/octap/ops";
 import { getOctapClient } from "@/lib/octap/server";
 import { assertNoRedemptionInFlight } from "@/lib/orders/redeem";
-import { getOrderView, loadOrder, OrderError, type OrderRow } from "@/lib/orders/service";
+import { getOrderView, holdOrderStock, loadOrder, OrderError, type OrderRow } from "@/lib/orders/service";
 import type { OrderView } from "@/lib/orders/types";
 import type { OrderVoucherQuote } from "@/lib/orders/voucher-types";
 import { isPrepareAgain, isSerialCode, nextVoucherUseKey, voucherUseKey } from "@/lib/rewards/server";
@@ -189,6 +189,8 @@ export async function prepareOrderVoucher(orderId: string, memberId: string): Pr
   if (voucher.status !== "AVAILABLE") {
     throw new OrderError(409, "voucher_unavailable", "This voucher can't be used anymore. Remove it to pay.");
   }
+  // the goods are held before the voucher is spent, so a sold-out item never costs a voucher
+  await holdOrderStock(order);
 
   const serialCode = voucher.serialCode;
   const prepare = (idempotencyKey: string) =>

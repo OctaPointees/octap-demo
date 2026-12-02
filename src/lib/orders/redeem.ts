@@ -11,6 +11,7 @@ import { getOctapServerEnv, NotConfiguredError } from "@/lib/env";
 import { recordOp, type OctapOpRow } from "@/lib/octap/ops";
 import { getOctapClient } from "@/lib/octap/server";
 import { statusGuard } from "@/lib/octap/status";
+import { reverseOnce } from "@/lib/orders/reversal";
 import {
   adoptTransaction,
   findTransaction,
@@ -185,6 +186,52 @@ async function settleLatest(order: OrderRow): Promise<{ ops: RedeemOps; latest: 
     latest = ops.reserves.at(-1);
   }
   return { ops, latest, checking };
+}
+
+/**
+ * An item sold out before the order was paid: the points spent on it go back to the customer,
+ * through the refund's own reversal key `refund-redeem-<orderId>`, so trying again (or a refund
+ * later) never returns them twice. Once returned, the order loses its points discount.
+ * - `none`: no points were spent on the order;
+ * - `returned`: they are back;
+ * - `pending`: Core's answer was unclear or a refusal; the next Pay tries again with the same key.
+ */
+export async function returnRedeemedPoints(order: OrderRow): Promise<"none" | "returned" | "pending"> {
+  if (order.discount_minor <= 0) return "none";
+  const db = getSupabaseAdmin();
+  const { data: spend, error } = await db
+    .from("octap_ops")
+    .select("transaction_id")
+    .eq("kind", "redeem_reserve")
+    .eq("order_id", order.id)
+    .eq("status", "CONFIRMED")
+    .not("transaction_id", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<{ transaction_id: string }>();
+  if (error) throw new Error(`Could not read the points spent on order ${order.id}: ${error.message}`);
+  if (!spend) return "none";
+
+  const outcome = await reverseOnce(
+    spend.transaction_id,
+    `refund-redeem-${order.id}`,
+    order.member_id,
+    order.id,
+    "Item sold out before payment",
+  );
+  if (!outcome.ok) return "pending";
+
+  const { error: updateError } = await db
+    .from("orders")
+    .update({
+      points_redeemed: 0,
+      discount_minor: 0,
+      total_paid_minor: Math.max(0, order.subtotal_minor - order.voucher_discount_minor),
+    })
+    .eq("id", order.id)
+    .eq("status", "pending");
+  if (updateError) throw new Error(`Could not clear the points discount of order ${order.id}: ${updateError.message}`);
+  return "returned";
 }
 
 /** Called before payment: a redemption still settling could change the total afterwards. */

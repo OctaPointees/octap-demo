@@ -15,7 +15,8 @@ import type {
   OrderView,
   PayResponse,
 } from "@/lib/orders/types";
-import { assertNoRedemptionInFlight } from "@/lib/orders/redeem";
+import { releaseStaleHolds } from "@/lib/orders/holds";
+import { assertNoRedemptionInFlight, returnRedeemedPoints } from "@/lib/orders/redeem";
 import { settleOrderVoucher } from "@/lib/orders/voucher";
 import { getPaymentProvider } from "@/lib/payments";
 import { checkShipping, SHIPPING_FEE_MINOR } from "@/lib/shipping";
@@ -186,6 +187,7 @@ export async function createOrder(memberId: string, body: unknown): Promise<Orde
   const shipping = checkShipping((body as { shipping?: unknown } | null)?.shipping);
   if (!shipping.ok) throw new OrderError(400, `invalid_${shipping.field}`, shipping.message);
   const db = getSupabaseAdmin();
+  await releaseStaleHolds();
 
   const ids = [...quantities.keys()];
   const { data: variants, error: variantsError } = await db
@@ -249,12 +251,27 @@ export async function createOrder(memberId: string, body: unknown): Promise<Orde
 // ---------------------------------------------------------------------------
 
 /**
+ * Holds a pending order's stock (`hold_order_stock`) before anything is spent on it: Pay calls it
+ * first, and a chosen voucher is used on chain only after it. Holding again is a no-op. When an
+ * item has sold out, the points spent on the order go back to the customer and Pay stops with 409
+ * `out_of_stock`; nothing else was spent, since the voucher step comes after.
+ */
+export async function holdOrderStock(order: OrderRow): Promise<void> {
+  if (order.status !== "pending") return;
+  await releaseStaleHolds();
+  const { error } = await getSupabaseAdmin().rpc("hold_order_stock", { p_order_id: order.id });
+  if (error?.message === "out_of_stock") throw await soldOut(order, error.details);
+  if (error) throw new Error(`Could not hold the stock of order ${order.id}: ${error.message}`);
+}
+
+/**
  * Starts (or resumes) the payment of a `pending` order.
  *
- * `pending → awaiting_payment` is one conditional update, so of two concurrent
- * clicks only one moves the order; the other reads the order as it now stands.
- * An order already `awaiting_payment` restarts its provider (a retry after a
- * crash, or the second click). A paid order is returned as it is.
+ * It first holds the order's stock ({@link holdOrderStock}). Then the `start_payment` database
+ * function moves the order `pending → awaiting_payment` in the same transaction that keeps that
+ * hold, so of two concurrent clicks only one moves the order; the other reads the order as it now
+ * stands. An order already `awaiting_payment` restarts its provider (a retry after a crash, or the
+ * second click). A paid order is returned as it is.
  */
 export async function payOrder(orderId: string, memberId: string): Promise<PayResponse> {
   let order = await loadOrder(orderId, memberId);
@@ -270,6 +287,8 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
       throw new OrderError(409, "voucher_unsigned", "Confirm the voucher before paying, or remove it.");
     }
   }
+  // the goods before the money: nothing is charged for an order whose items are gone
+  await holdOrderStock(order);
 
   if (order.status === "pending") {
     // One transaction moves the order and takes its stock, so of two customers paying for the
@@ -279,7 +298,7 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
       // nothing to collect: no provider is involved
       p_provider: order.charge_minor > 0 ? provider.name : "none",
     });
-    if (error?.message === "out_of_stock") throw await outOfStock(error.details);
+    if (error?.message === "out_of_stock") throw await soldOut(order, error.details);
     if (error) throw new Error(`Could not start the payment: ${error.message}`);
     order = await reloadOrder(order.id);
   }
@@ -306,21 +325,29 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
   return { order: await getOrderView(order.id), redirectUrl };
 }
 
-/** The 409 for a payment that found an item sold out, naming the item when it can. */
-async function outOfStock(variantId: string | undefined): Promise<OrderError> {
-  const generic = new OrderError(409, "out_of_stock", "An item in this order sold out before you paid. Place the order again.");
-  if (!variantId) return generic;
-  const { data } = await getSupabaseAdmin()
-    .from("product_variants")
-    .select("size, color, products(name)")
-    .eq("id", variantId)
-    .maybeSingle<{ size: string; color: string; products: { name: string } | null }>();
-  if (!data?.products) return generic;
-  return new OrderError(
-    409,
-    "out_of_stock",
-    `${data.products.name} (${data.size}, ${data.color}) sold out before you paid. Place the order again without it.`,
-  );
+/**
+ * The 409 for a payment that found an item sold out, naming the item when it can. Points spent
+ * on the order are given back first, and the message says whether they are.
+ */
+async function soldOut(order: OrderRow, variantId: string | undefined): Promise<OrderError> {
+  const points = await returnRedeemedPoints(order);
+  const pointsNote =
+    points === "returned"
+      ? " The points you used on it are back in your balance."
+      : points === "pending"
+        ? " We couldn't return the points you used on it yet: press Pay again to retry."
+        : "";
+
+  let item = "An item in this order";
+  if (variantId) {
+    const { data } = await getSupabaseAdmin()
+      .from("product_variants")
+      .select("size, color, products(name)")
+      .eq("id", variantId)
+      .maybeSingle<{ size: string; color: string; products: { name: string } | null }>();
+    if (data?.products) item = `${data.products.name} (${data.size}, ${data.color})`;
+  }
+  return new OrderError(409, "out_of_stock", `${item} sold out before you paid. Place the order again without it.${pointsNote}`);
 }
 
 /**

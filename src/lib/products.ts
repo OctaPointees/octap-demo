@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { CatalogFilters, CategoryId, ProductDetail, ProductSummary } from "@/lib/catalog";
+import { releaseStaleHolds } from "@/lib/orders/holds";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 interface VariantRow {
@@ -44,6 +45,8 @@ function summary(row: ProductRow): ProductSummary {
 
 /** The catalogue for the home page, with the URL's category, name search and sort applied. */
 export async function listProducts(filters: CatalogFilters): Promise<ProductSummary[]> {
+  // stock held by checkouts nobody paid comes back before it is shown
+  await releaseStaleHolds();
   let query = getSupabaseAdmin().from("products").select(COLUMNS);
   if (filters.category) query = query.eq("category", filters.category);
   // `%` and `_` are wildcards in ilike: escape them so a search matches the text typed
@@ -61,6 +64,7 @@ export async function listProducts(filters: CatalogFilters): Promise<ProductSumm
 
 /** One product with its variants, by its URL slug; `null` when there is none. */
 export async function getProductBySlug(slug: string): Promise<ProductDetail | null> {
+  await releaseStaleHolds();
   const { data, error } = await getSupabaseAdmin()
     .from("products")
     .select(COLUMNS)

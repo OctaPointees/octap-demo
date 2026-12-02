@@ -69,17 +69,18 @@ src/components/layout/*-slot.tsx    layout slots: header balance, header account
 - `octap_ops`: one row per OctaP write, with the request, response, error, and the match keys (`transaction_id`, `voucher_ownership_id`, `status`) that webhooks use to find their op.
 - `octap_webhook_events`: verified webhook events, holding the event data only (no headers, no signature).
 
-Schema changes go through the POC coordinator first, so parallel PRs don't conflict on the migrations. OCT-399 adds `0002_storefront.sql`. After pulling one, run `npx supabase db reset`.
+Schema changes go through the POC coordinator first, so parallel PRs don't conflict on the migrations. OCT-399 adds `0002_storefront.sql` and `0003_stock_holds.sql`. After pulling one, run `npx supabase db reset`.
 
 RLS is on for every table. The server writes with the service role.
 
 ## Checkout and earn
 
 1. The cart lives in the browser, one line per variant. `POST /api/orders` sends variant ids, quantities and the recipient (name, Vietnamese phone, address) only; the server prices the order from `products`, checks the stock and adds the flat shipping fee (30.000 ₫).
-2. `POST /api/orders/:id/pay` calls the `start_payment` database function: in one transaction it takes the stock of every line and moves the order `pending → awaiting_payment`. Two customers paying for the last unit queue on the variant's row, so only one gets it; the other gets 409 `out_of_stock` naming the item. Then it starts the payment provider (`PAYMENT_PROVIDER`, default `mock`, which pays at once) for `charge_minor`. A failed payment or a refund gives the stock back once (`release_order_stock`).
-3. Once the provider confirms the payment, `markPaidAndEarn` moves the order `awaiting_payment → paid` (again one conditional update) and calls `earnPoints` on `total_paid_minor` with the key `earn-<orderId>`. A double click or a retry returns the same earn.
-4. `GET /api/orders/:id` brings the earn up to date: a pending earn is matched in the member's transactions until it is confirmed. A call whose outcome is unknown is looked up by its key, then retried with the same key.
-5. After a failed earn (422 budget, 402 license, or a chain failure), `POST /api/orders/:id/earn` tries again with a new key (`earn-<orderId>-2`, `-3`, ...). The order stays paid either way.
+2. Pay first **holds the stock** (`hold_order_stock`): in one transaction it takes every line's stock, before a voucher is used or money is asked for. Two customers paying for the last unit queue on the variant's row, so only one gets it; the other gets 409 `out_of_stock` naming the item, and any points they spent on the order are given back (`refund-redeem-<orderId>`). Then `POST /api/orders/:id/pay` calls `start_payment`, which keeps that hold and moves the order `pending → awaiting_payment`, and starts the payment provider (`PAYMENT_PROVIDER`, default `mock`, which pays at once) for `charge_minor`. A failed payment or a refund gives the stock back once (`release_order_stock`).
+3. A hold nobody pays is released (`release_stale_holds`, run before stock is read or taken): a pending order after 15 minutes (Pay started, the voucher step never finished), and an order left at the payment provider after 30 minutes, which becomes `payment_failed`. A pending order whose voucher is already used keeps its hold.
+4. Once the provider confirms the payment, `markPaidAndEarn` moves the order `awaiting_payment → paid` (again one conditional update) and calls `earnPoints` on `total_paid_minor` with the key `earn-<orderId>`. A double click or a retry returns the same earn.
+5. `GET /api/orders/:id` brings the earn up to date: a pending earn is matched in the member's transactions until it is confirmed. A call whose outcome is unknown is looked up by its key, then retried with the same key.
+6. After a failed earn (422 budget, 402 license, or a chain failure), `POST /api/orders/:id/earn` tries again with a new key (`earn-<orderId>-2`, `-3`, ...). The order stays paid either way.
 
 ### Redeem points at checkout
 
@@ -96,7 +97,7 @@ Before paying, the customer can use points on a pending order. One point is wort
 A voucher the customer holds can take money off a pending order: amount off (at most the goods) or percent off (rounded down, capped by the voucher's `maxDiscountVnd`), when the goods reach its `minOrderVnd`. One voucher per order, applied before points, never to the shipping fee. Other voucher kinds (free item, free shipping…) aren't applied by this store.
 
 1. `POST /api/orders/:id/voucher` with `{ serialCode }` **selects** it: the order is discounted at once (`voucher_state = 'selected'`), nothing is signed, and `DELETE` takes it off again. Points then cover only what is left.
-2. **Pay** uses it first. `POST /api/orders/:id/voucher/prepare` calls `prepareVoucherUse` (key `use-<serialCode>-<n>`, recorded against the order), the customer's device signs it with `auth.signAndFinalizeVoucherUse`, and `POST /api/orders/:id/voucher/confirm` marks it `used` once OctaP reports it REDEEMED. Only then does `pay` run; it refuses an order whose voucher is still only selected.
+2. **Pay** uses it first. `POST /api/orders/:id/voucher/prepare` holds the order's stock, then calls `prepareVoucherUse` (key `use-<serialCode>-<n>`, recorded against the order), the customer's device signs it with `auth.signAndFinalizeVoucherUse`, and `POST /api/orders/:id/voucher/confirm` marks it `used` once OctaP reports it REDEEMED. Only then does `pay` run; it refuses an order whose voucher is still only selected.
 3. Core's use request carries no order, so the store binds the voucher itself: it confirms a voucher only for the order its use was prepared for, and a unique index lets a voucher be used on one order at most.
 
 ### VNPay sandbox (`PAYMENT_PROVIDER=vnpay`)
@@ -127,7 +128,8 @@ This is a POC. A real store would close these gaps first:
   - A refund reverses the order's points in OctaP. It does not refund the money through VNPay.
 - **Secrets stay on the server.** `SUPABASE_SERVICE_ROLE_KEY`, `OCTAP_API_KEY`, `OCTAP_WEBHOOK_SECRET` and the VNPay hash secret are read only in `src/lib/env.ts`. No `NEXT_PUBLIC_` variable holds a secret.
 - **A voucher is spent when Pay starts.** It is used on Sui before the customer reaches VNPay. If they then abandon the payment, the voucher stays on that order (paying it later still gets the discount) but can't move to another one. A voucher on a refunded order stays used.
-- **Shipping is one flat fee** with no address check, carrier or delivery tracking. Stock is taken when paying, not when ordering, and is never held for a cart.
+- **Shipping is one flat fee** with no address check, carrier or delivery tracking.
+- **Stock is held from Pay, not from the cart.** A cart or an unpaid order reserves nothing. Holds nobody pays are released only when the store next reads or takes stock (no background job), after 15 minutes, or 30 minutes at VNPay. A VNPay payment confirmed after those 30 minutes finds its order `payment_failed` and isn't recorded (VNPay's own window is 15 minutes).
 - **The customer refunds their own order.** The refund route only checks that the customer is signed in. In a real store, staff refund after the goods come back; the customer only asks for a return. The store has no staff side.
 - **Buying needs an OctaP sign-in.** A real store lets guests buy, and signing in only earns points.
 - **An unpaid order can't be cancelled.** A `pending` order stays open; points held for it return on their own within 30 minutes.

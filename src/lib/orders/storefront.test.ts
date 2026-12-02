@@ -13,6 +13,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const earns: { idempotencyKey: string; purchaseAmount: number }[] = [];
 /** What `listMemberVouchers` answers; each test sets it. */
 const vouchers: unknown[] = [];
+const reversals: { transactionId: string; idempotencyKey: string }[] = [];
+const voucherUses: string[] = [];
 vi.mock("@/lib/octap/server", () => ({
   isOctapConfigured: () => true,
   getOctapClient: () => ({
@@ -30,6 +32,14 @@ vi.mock("@/lib/octap/server", () => ({
     },
     async listMemberVouchers() {
       return vouchers;
+    },
+    async reverseTransaction(req: { transactionId: string; idempotencyKey: string }) {
+      reversals.push({ transactionId: req.transactionId, idempotencyKey: req.idempotencyKey });
+      return { transactionId: `rev-${req.idempotencyKey}`, status: "PENDING" };
+    },
+    async prepareVoucherUse(req: { serialCode: string; idempotencyKey: string }) {
+      voucherUses.push(req.serialCode);
+      return { voucherOwnershipId: "x", serialCode: req.serialCode, voucherTitle: "x", status: "AVAILABLE", digest: "d", transactionBytes: "b" };
     },
   }),
 }));
@@ -97,6 +107,8 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
   beforeEach(async () => {
     earns.length = 0;
     vouchers.length = 0;
+    reversals.length = 0;
+    voucherUses.length = 0;
     // earlier tests' orders still point at the variant, so it is reset in place, not recreated
     const { error } = await db
       .from("product_variants")
@@ -265,5 +277,82 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     vouchers[0] = usedVoucher(ownership, "REDEEMED");
     const { order: paid } = await service.payOrder(order.id, member);
     expect(paid).toMatchObject({ status: "paid", totalPaidMinor: 180_000, voucher: { state: "used" } });
+  });
+  /** An order whose points were spent at checkout: what finalizeRedemption leaves behind. */
+  async function withPointsSpent(orderId: string, points: number) {
+    await db.from("octap_ops").insert({
+      order_id: orderId,
+      member_id: member,
+      kind: "redeem_reserve",
+      idempotency_key: `redeem-${orderId}-1`,
+      transaction_id: `spend-${orderId}`,
+      status: "CONFIRMED",
+      request: { pointsAmount: points, discountAmount: points },
+    });
+    await db
+      .from("orders")
+      .update({ points_redeemed: points, discount_minor: points, total_paid_minor: 200_000 - points })
+      .eq("id", orderId);
+  }
+
+  it("gives the points back when an item sold out at Pay, once however often Pay is pressed", async () => {
+    const order = await place();
+    await withPointsSpent(order.id, 50_000);
+    await db.from("product_variants").update({ stock: 0 }).eq("id", variantId);
+    const first = service.payOrder(order.id, member);
+    await expect(first).rejects.toMatchObject({ status: 409, code: "out_of_stock" });
+    await expect(first).rejects.toThrow(/points you used on it are back/);
+    expect(reversals).toEqual([{ transactionId: `spend-${order.id}`, idempotencyKey: `refund-redeem-${order.id}` }]);
+    const { data } = await db.from("orders").select("status, discount_minor, total_paid_minor").eq("id", order.id).single();
+    expect(data).toMatchObject({ status: "pending", discount_minor: 0, total_paid_minor: 200_000 });
+    // pressing Pay again finds no points left on the order and reverses nothing new
+    await expect(service.payOrder(order.id, member)).rejects.toMatchObject({ code: "out_of_stock" });
+    expect(reversals).toHaveLength(1);
+  });
+
+  it("holds the stock before the voucher is used, so a sold-out item never costs a voucher", async () => {
+    const order = await place();
+    const ownership = randomUUID();
+    vouchers.push(usedVoucher(ownership, "AVAILABLE"));
+    const voucher = await import("@/lib/orders/voucher");
+    await voucher.selectOrderVoucher(order.id, member, { serialCode: `TEST-${ownership}` });
+    await db.from("product_variants").update({ stock: 0 }).eq("id", variantId);
+    await expect(voucher.prepareOrderVoucher(order.id, member)).rejects.toMatchObject({ code: "out_of_stock" });
+    expect(voucherUses).toEqual([]);
+  });
+
+  it("takes the stock once: a hold from the voucher step is kept by the payment", async () => {
+    const order = await place();
+    const ownership = randomUUID();
+    vouchers.push(usedVoucher(ownership, "AVAILABLE"));
+    const voucher = await import("@/lib/orders/voucher");
+    await voucher.selectOrderVoucher(order.id, member, { serialCode: `TEST-${ownership}` });
+    await voucher.prepareOrderVoucher(order.id, member);
+    expect(await stock()).toBe(0);
+    // the voucher went through on chain for this order; paying confirms it and keeps the hold
+    vouchers[0] = usedVoucher(ownership, "REDEEMED");
+    await db.from("octap_ops").update({ voucher_ownership_id: ownership }).eq("order_id", order.id).eq("kind", "voucher_use");
+    const { order: paid } = await service.payOrder(order.id, member);
+    expect(paid.status).toBe("paid");
+    expect(await stock()).toBe(0);
+  });
+
+  it("releases holds nobody paid: 15 minutes pending, 30 minutes at the provider", async () => {
+    const [pending, atProvider, recent] = await Promise.all([place(), place(other), place()]);
+    await db.from("product_variants").update({ stock: 3 }).eq("id", variantId);
+    for (const o of [pending, atProvider, recent]) await db.rpc("hold_order_stock", { p_order_id: o.id });
+    expect(await stock()).toBe(0);
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    await db.from("orders").update({ stock_reserved_at: ago(16) }).eq("id", pending.id);
+    await db.from("orders").update({ status: "awaiting_payment", stock_reserved_at: ago(31) }).eq("id", atProvider.id);
+    await db.from("orders").update({ stock_reserved_at: ago(5) }).eq("id", recent.id);
+    const { releaseStaleHolds } = await import("@/lib/orders/holds");
+    await releaseStaleHolds();
+    expect(await stock()).toBe(2);
+    const { data } = await db.from("orders").select("id, status, stock_reserved_at").in("id", [pending.id, atProvider.id, recent.id]);
+    const byId = new Map((data ?? []).map((o) => [o.id, o]));
+    expect(byId.get(pending.id)).toMatchObject({ status: "pending", stock_reserved_at: null });
+    expect(byId.get(atProvider.id)).toMatchObject({ status: "payment_failed", stock_reserved_at: null });
+    expect(byId.get(recent.id)?.stock_reserved_at).not.toBeNull();
   });
 });
