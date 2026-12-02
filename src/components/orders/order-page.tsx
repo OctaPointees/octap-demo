@@ -17,18 +17,12 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError } from "@/lib/api";
 import { formatVnd } from "@/lib/money";
+import { STATUS_LABEL } from "@/lib/orders/labels";
 import type { OrderView, PayResponse } from "@/lib/orders/types";
 import { formatPoints } from "@/lib/points";
 
 const POLL_MS = 3000;
 
-const STATUS_LABEL: Record<OrderView["status"], string> = {
-  pending: "Awaiting checkout",
-  awaiting_payment: "Payment in progress",
-  paid: "Paid",
-  payment_failed: "Payment failed",
-  refunded: "Refunded",
-};
 
 function needsPolling(order: OrderView): boolean {
   return order.status === "awaiting_payment" || order.earn.state === "pending" || order.earn.state === "checking";
@@ -201,9 +195,23 @@ function SignedInOrder({ orderId }: { orderId: string }) {
         <CardContent className="flex flex-col gap-3">
           <ul className="flex flex-col gap-2 text-sm">
             {order.items.map((item) => (
-              <li key={item.productId} className="flex justify-between gap-4">
-                <span>
-                  {item.name} <span className="text-muted-foreground">×{item.qty}</span>
+              <li key={item.variantId ?? item.productId} className="flex justify-between gap-4">
+                <span className="flex flex-col">
+                  <span>
+                    {item.slug ? (
+                      <Link href={`/products/${item.slug}`} className="hover:underline">
+                        {item.name}
+                      </Link>
+                    ) : (
+                      item.name
+                    )}{" "}
+                    <span className="text-muted-foreground">×{item.qty}</span>
+                  </span>
+                  {item.size && item.color && (
+                    <span className="text-xs text-muted-foreground">
+                      {item.size} · {item.color}
+                    </span>
+                  )}
                 </span>
                 <span className="tabular-nums">{formatVnd(item.unitMinor * item.qty)}</span>
               </li>
@@ -220,11 +228,26 @@ function SignedInOrder({ orderId }: { orderId: string }) {
                 <dd className="tabular-nums">−{formatVnd(order.discountMinor)}</dd>
               </div>
             )}
+            {order.shippingMinor > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Shipping (earns no points)</dt>
+                <dd className="tabular-nums">{formatVnd(order.shippingMinor)}</dd>
+              </div>
+            )}
             <div className="flex justify-between text-base font-semibold">
               <dt>{order.status === "paid" || order.status === "refunded" ? "Paid" : "To pay"}</dt>
-              <dd className="tabular-nums">{formatVnd(order.totalPaidMinor)}</dd>
+              <dd className="tabular-nums">{formatVnd(order.chargeMinor)}</dd>
             </div>
           </dl>
+          {order.shipping && (
+            <div className="flex flex-col gap-0.5 border-t pt-3 text-sm">
+              <span className="font-medium">Ship to</span>
+              <span>
+                {order.shipping.recipientName} · {order.shipping.phone}
+              </span>
+              <span className="text-muted-foreground">{order.shipping.address}</span>
+            </div>
+          )}
         </CardContent>
         {canPay && (
           <CardFooter className="flex-col items-stretch gap-3">
@@ -237,7 +260,7 @@ function SignedInOrder({ orderId }: { orderId: string }) {
                 ? "Paying…"
                 : order.status === "awaiting_payment"
                   ? "Resume payment"
-                  : `Pay ${formatVnd(order.totalPaidMinor)}`}
+                  : `Pay ${formatVnd(order.chargeMinor)}`}
             </Button>
             {order.paymentProvider !== "vnpay" && (
               <p className="text-center text-xs text-muted-foreground">Demo payment: no money moves.</p>
