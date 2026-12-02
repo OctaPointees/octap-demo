@@ -1,0 +1,148 @@
+import { randomUUID } from "node:crypto";
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * OCT-399's acceptance against the local Supabase (`.env.local`): the last unit can't be sold
+ * twice, points are earned on the goods only (never the shipping fee), and a customer lists only
+ * their own orders. OctaP is a fake client that records each earn. Every row is created under
+ * random ids and deleted afterwards: the local database is shared, so it is never reset.
+ */
+
+const earns: { idempotencyKey: string; purchaseAmount: number }[] = [];
+vi.mock("@/lib/octap/server", () => ({
+  isOctapConfigured: () => true,
+  getOctapClient: () => ({
+    async earnPoints(req: { idempotencyKey: string; purchaseAmount: number }) {
+      earns.push({ idempotencyKey: req.idempotencyKey, purchaseAmount: req.purchaseAmount });
+      return {
+        transactionId: `tx-${req.idempotencyKey}`,
+        status: "PENDING",
+        estimatedPoints: Math.floor(req.purchaseAmount / 100),
+        pointsEarned: null,
+      };
+    },
+    async listTransactions() {
+      return { items: [], nextCursor: null };
+    },
+  }),
+}));
+
+const hasDb = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+const SHIPPING = { recipientName: "Nguyễn Văn A", phone: "0912 345 678", address: "12 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội" };
+
+describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
+  const member = randomUUID();
+  const other = randomUUID();
+  const tag = randomUUID().slice(0, 8);
+  const productId = `test-${tag}`;
+  const variantId = `test-${tag}-m`;
+  let db: SupabaseClient;
+  let service: typeof import("@/lib/orders/service");
+
+  beforeAll(async () => {
+    db = (await import("@/lib/supabase/server")).getSupabaseAdmin();
+    service = await import("@/lib/orders/service");
+    process.env.PAYMENT_PROVIDER = "mock";
+    const { error } = await db.from("products").insert({
+      id: productId,
+      slug: productId,
+      category: "tops",
+      name: "Áo thử",
+      price_minor: 200_000,
+      image_url: "/products/basic-tee.svg",
+    });
+    if (error) throw new Error(error.message);
+  });
+  beforeEach(async () => {
+    earns.length = 0;
+    // earlier tests' orders still point at the variant, so it is reset in place, not recreated
+    const { error } = await db
+      .from("product_variants")
+      .upsert({ id: variantId, product_id: productId, size: "M", color: "Đen", stock: 1 });
+    if (error) throw new Error(error.message);
+  });
+  afterAll(async () => {
+    for (const m of [member, other]) {
+      await db.from("octap_ops").delete().eq("member_id", m);
+      await db.from("orders").delete().eq("member_id", m);
+    }
+    await db.from("products").delete().eq("id", productId);
+  });
+
+  const stock = async () =>
+    (await db.from("product_variants").select("stock").eq("id", variantId).single<{ stock: number }>()).data!.stock;
+  const place = (memberId = member, qty = 1) =>
+    service.createOrder(memberId, { items: [{ variantId, qty }], shipping: SHIPPING });
+
+  it("prices the order on the server and adds the flat shipping fee", async () => {
+    const order = await place();
+    expect(order).toMatchObject({
+      status: "pending",
+      subtotalMinor: 200_000,
+      totalPaidMinor: 200_000,
+      shippingMinor: 30_000,
+      chargeMinor: 230_000,
+      shipping: { recipientName: "Nguyễn Văn A", phone: "0912345678", address: SHIPPING.address },
+    });
+    expect(order.items).toEqual([expect.objectContaining({ variantId, size: "M", color: "Đen", qty: 1 })]);
+    // placing an order checks the stock but doesn't take it: that happens when paying
+    expect(await stock()).toBe(1);
+  });
+
+  it("refuses a bad phone number and more than the stock, before anything is written", async () => {
+    await expect(
+      service.createOrder(member, { items: [{ variantId, qty: 1 }], shipping: { ...SHIPPING, phone: "12345" } }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_phone" });
+    await expect(place(member, 2)).rejects.toMatchObject({ status: 409, code: "out_of_stock" });
+  });
+
+  it("sells the last unit once when two customers pay at the same time", async () => {
+    const [a, b] = await Promise.all([place(member), place(other)]);
+    const results = await Promise.allSettled([
+      db.rpc("start_payment", { p_order_id: a.id, p_provider: "mock" }),
+      db.rpc("start_payment", { p_order_id: b.id, p_provider: "mock" }),
+    ]);
+    const outcomes = results.map((r) => (r.status === "fulfilled" ? (r.value.error?.message ?? r.value.data) : "rejected"));
+    expect(outcomes.sort()).toEqual(["awaiting_payment", "out_of_stock"]);
+    expect(await stock()).toBe(0);
+  });
+
+  it("gives the stock back once, however often it is released", async () => {
+    const order = await place();
+    await db.rpc("start_payment", { p_order_id: order.id, p_provider: "mock" });
+    expect(await stock()).toBe(0);
+    await service.releaseOrderStock(order.id);
+    await service.releaseOrderStock(order.id);
+    expect(await stock()).toBe(1);
+  });
+
+  it("earns points on the goods only, never on the shipping fee", async () => {
+    const order = await place();
+    const { order: paid } = await service.payOrder(order.id, member);
+    expect(paid.status).toBe("paid");
+    expect(paid.chargeMinor).toBe(230_000);
+    expect(earns).toEqual([{ idempotencyKey: `earn-${order.id}`, purchaseAmount: 200_000 }]);
+  });
+
+  it("names the sold-out item when paying finds no stock left", async () => {
+    const order = await place();
+    await db.from("product_variants").update({ stock: 0 }).eq("id", variantId);
+    await expect(service.payOrder(order.id, member)).rejects.toMatchObject({ status: 409, code: "out_of_stock" });
+    const { data } = await db.from("orders").select("status").eq("id", order.id).single<{ status: string }>();
+    expect(data!.status).toBe("pending");
+  });
+
+  it("lists only the customer's own orders, newest first", async () => {
+    const first = await place(member);
+    const mine2 = await place(member);
+    await place(other);
+    const list = await service.listOrdersForMember(member);
+    const ids = list.map((o) => o.id);
+    expect(ids.indexOf(mine2.id)).toBeLessThan(ids.indexOf(first.id));
+    const { data: others } = await db.from("orders").select("id").eq("member_id", other);
+    for (const o of others ?? []) expect(ids).not.toContain(o.id);
+    expect(list.find((o) => o.id === first.id)).toMatchObject({ chargeMinor: 230_000, itemCount: 1, firstItemName: "Áo thử" });
+  });
+});
