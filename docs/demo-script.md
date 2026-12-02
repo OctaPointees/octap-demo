@@ -14,7 +14,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 **Ten minutes before**
 - [ ] Open the deployed store in a fresh browser window, at 100% zoom with no extensions in view.
-- [ ] Open a second tab on `/account` for the voucher reuse case (7c). Sign in there too, since the session is per tab.
+- [ ] Open a second tab on the store for the voucher reuse case (7c). Sign in there too, since the session is per tab.
 - [ ] Sign in once, so Google doesn't ask for consent on stage, and allow pop-ups for the store. Then sign out again.
 - [ ] Have the VNPay sandbox test card at hand: its bank, number, cardholder name, issue date and OTP, from VNPay's sandbox test-card page. Pay one order with it during setup.
 - [ ] Check that the deployed store runs with `PAYMENT_PROVIDER=vnpay`, and that the VNPay merchant's IPN URL points at the deployed `/api/payments/vnpay/ipn`.
@@ -56,10 +56,11 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 ## 2. Buy and pay (0:45–2:00)
 
 **Click:**
-1. Click **Add to cart** on two products, for example the **Linen Camp Shirt** and the **Heavyweight Tee**.
+1. Open two products, for example **Áo sơ mi linen cổ Cuba** and **Áo thun cotton dày**. On each, pick a colour and a size, then click **Add to cart**.
 2. Open the cart in the header and click **Checkout**.
-3. Click **Place order**. The store opens the order page.
-4. Click **Pay 658.000 ₫** (the label shows the total).
+3. Fill in the recipient, a Vietnamese phone number and the address. The summary adds the flat **30.000 ₫ shipping** fee, which earns no points.
+4. Click **Place order**. The store opens the order page.
+5. Click **Pay 688.000 ₫** (the label shows the total with shipping).
    - With `PAYMENT_PROVIDER=vnpay` (the demo setting):
      1. The browser goes to VNPay's sandbox page. The order shows **Payment in progress** meanwhile.
      2. Pay with the sandbox test card and enter its OTP.
@@ -141,23 +142,25 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
   - in **My vouchers** (below the catalog, and on `/account`), the voucher moves from **Confirming** to **Ready to use**;
   - the card reads "Limit N per member · you have 1".
 
-**Use:**
-1. In **My vouchers**, click **Use**.
-2. The dialog asks **Use this voucher?** and names it.
-3. Click **Use voucher**, which moves through **Preparing… → Signing…**, and approve the signing prompt.
-4. The dialog ends on **Voucher used**.
+**Use it at checkout:**
+1. Add a product, check out and place the order.
+2. On the order page, the **Use a voucher** panel lists your vouchers with what each takes off this order. Click the voucher.
+3. The order shows **Voucher (…) · used when you pay** and the lower total. Nothing is signed yet: **Remove** takes it off again.
+4. Click **Pay**. The button moves through **Using your voucher… → Confirming voucher on-chain… → Paying…**, then pays as in step 2.
 
 - **The Inspector shows:**
-  - `prepareVoucherUse / finalizeVoucherUse` · key `use-<serialCode>-1` · **AVAILABLE**;
-  - after the webhook `voucher.redeemed`, it turns **REDEEMED**;
-  - the claim row turns REDEEMED too.
+  - nothing when the voucher is chosen;
+  - on Pay, `prepareVoucherUse / finalizeVoucherUse` · key `use-<serialCode>-1`, which turns **REDEEMED** (webhook `voucher.redeemed`); the claim row turns REDEEMED too;
+  - then `earnPoints` on the goods after the voucher (`earn-<orderId>`).
 - **The store shows:**
+  - the voucher line on the paid order;
   - **Used** with the date, in My vouchers.
 
 **Say:**
 - "The voucher is an object the customer owns on Sui."
 - "Spending points and using the voucher are both signed by the customer, and the chain marks it used. Each voucher works once."
-- "OctaP marks the voucher used on Sui and tells the store with the `voucher.redeemed` webhook. Applying the benefit to an order is the store's job: this POC marks it used but doesn't discount an order yet (see the README's production notes)."
+- "OctaP marks the voucher used on Sui. Applying the benefit is the store's job: it takes the discount off the goods (never the shipping), before points, and binds the voucher to this one order."
+- "The voucher is used only when the customer pays, so choosing one on an order they then abandon costs them nothing."
 
 ## 6. Refund an order (6:30–7:30)
 
@@ -231,12 +234,12 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 ### 7c. Using a voucher twice
 
 **Click:**
-1. Before step 5's **Use**, have the same voucher showing as **Ready to use** in My vouchers in both tabs.
-2. Use it in tab 1 (step 5).
-3. In tab 2, which still shows **Use**, click **Use**, then **Use voucher**.
+1. Place an unpaid order in each tab, and choose the same voucher on both. Choosing uses nothing, so both accept it.
+2. In tab 1, click **Pay** (step 5).
+3. In tab 2, click **Pay**.
 
 **Expected:**
-- **The store shows:** "This voucher was already used. Each voucher works once."
+- **The store shows:** "This voucher was already used. Remove it to pay." Tab 2's order stays unpaid; **Remove** puts it back to full price.
 - **The Inspector shows:** no second `voucher.redeemed`. The voucher's rows stay REDEEMED.
 
 ### 7d. Per-member limit
