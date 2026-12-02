@@ -213,7 +213,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 
 **Setup (decided in OCT-392):** a rehearsal order whose earn already failed with 422, kept for the demo. It needs no live budget change, so it can't break the rest of the demo.
 1. Provision the demo program with a **small budget**, smaller than one large order's points (for example 20,000 points at an earn rate of 5%).
-2. In a rehearsal, pay a large order (for example ten Indigo Denim Jackets). Its earn fails with 422. Keep its URL: the store has no order history, so the order page is reached by `/orders/<id>`.
+2. In a rehearsal, pay a large order (for example eight **Áo măng tô dáng dài** in size L, 13.520.000 ₫; that takes all the size L stock until `npx supabase db reset`). Its earn fails with 422. Find it again under **Orders** in the header.
 3. The Owner then requests a **budget top-up** in the console and a System Admin approves it, so the rest of the demo has points to earn.
    - Do this before the demo account's first earn (see "Before the demo"): with the small budget, that earn would fail too.
 - A second, nearly empty organization works too, but it needs a second deployment of the store with that organization's variables.
