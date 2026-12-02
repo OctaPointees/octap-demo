@@ -1,12 +1,14 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
+import { CatalogControls } from "@/components/catalog/catalog-controls";
 import { ConfigNotice } from "@/components/config-notice";
 import { ProductCard } from "@/components/product-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { categoryLabel, filtersHref, parseFilters, type ProductSummary } from "@/lib/catalog";
 import { missingServerEnv } from "@/lib/env";
-import { listProducts, type Product } from "@/lib/products";
+import { listProducts } from "@/lib/products";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 
 // Products come from Supabase on every request; nothing here is prerendered.
@@ -18,14 +20,16 @@ const PERKS = [
   { title: "Trade", body: "Swap points for vouchers in Rewards." },
 ] as const;
 
-export default async function HomePage() {
+export default async function HomePage({ searchParams }: PageProps<"/">) {
   const missing = missingServerEnv();
+  const filters = parseFilters(await searchParams);
+  const filtered = filters.category !== null || filters.q !== "";
 
-  let products: Product[] = [];
+  let products: ProductSummary[] = [];
   let loadError: string | null = null;
   if (isSupabaseConfigured()) {
     try {
-      products = await listProducts();
+      products = await listProducts(filters);
     } catch (error) {
       loadError = error instanceof Error ? error.message : String(error);
     }
@@ -77,23 +81,35 @@ export default async function HomePage() {
         </Alert>
       )}
 
-      {products.length > 0 && (
+      {isSupabaseConfigured() && !loadError && (
         <section id="products" aria-labelledby="products-heading" className="flex scroll-mt-32 flex-col gap-6">
           <div className="flex items-baseline justify-between border-b pb-3">
             <h2 id="products-heading" className="font-heading text-2xl font-extrabold tracking-tight uppercase">
-              New arrivals
+              {filters.category ? categoryLabel(filters.category) : "All products"}
             </h2>
             <span className="text-sm text-muted-foreground tabular-nums">{products.length} items</span>
           </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-10 lg:grid-cols-4">
-            {products.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
+          <CatalogControls key={filtersHref(filters)} filters={filters} />
+          {products.length > 0 ? (
+            <div className="grid grid-cols-2 gap-x-4 gap-y-10 lg:grid-cols-4">
+              {products.map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+          ) : (
+            filtered && (
+              <p className="text-sm text-muted-foreground">
+                Nothing matches{filters.q ? ` "${filters.q}"` : ""}.{" "}
+                <Link href="/" className="underline">
+                  See all products
+                </Link>
+              </p>
+            )
+          )}
         </section>
       )}
 
-      {isSupabaseConfigured() && !loadError && products.length === 0 && (
+      {isSupabaseConfigured() && !loadError && !filtered && products.length === 0 && (
         <p className="text-sm text-muted-foreground">
           No products yet. Run <code className="font-mono">npx supabase db reset</code> to apply the seed.
         </p>
