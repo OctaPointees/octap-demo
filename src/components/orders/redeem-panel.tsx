@@ -55,6 +55,9 @@ export function RedeemPanel({ orderId, onApplied, onBusyChange }: RedeemPanelPro
 
   const busy = step.kind !== "choose";
   useEffect(() => onBusyChange(busy || quote?.state === "checking"), [busy, quote?.state, onBusyChange]);
+  // A successful approve swaps this panel out in the same render, before the effect above can
+  // report idle; clear the flag on unmount so the order page's Pay button is not left disabled.
+  useEffect(() => () => onBusyChange(false), [onBusyChange]);
 
   const fetchQuote = useCallback(
     (isActive: () => boolean = () => true) =>
