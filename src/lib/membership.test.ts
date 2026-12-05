@@ -53,7 +53,26 @@ describe("toLevelCard", () => {
         window: null,
         review: null,
       },
+      updating: false,
     });
+  });
+
+  it("notices a level OctaP's worker hasn't moved the customer to yet", () => {
+    const levels = ["l0", "l1", "l2"];
+    // no level yet, but OctaP already names Gold (l2) as next: the points passed Silver (l1)
+    expect(toLevelCard(answer({ level: null }), levels)?.updating).toBe(true);
+    // at Bronze (l0) with Gold next: Silver was passed too
+    expect(toLevelCard(answer({ level: { ...silver, id: "l0", name: "Bronze" } }), levels)?.updating).toBe(true);
+    // at Silver with Gold next, or before the first level with it next: up to date
+    expect(toLevelCard(answer(), levels)?.updating).toBe(false);
+    expect(
+      toLevelCard(answer({ level: null, progress: { ...answer().progress!, next: { ...answer().progress!.next!, id: "l0" } } }), levels)
+        ?.updating,
+    ).toBe(false);
+    // a level the store set by hand, the highest level, or levels whose order is unknown: never
+    expect(toLevelCard(answer({ level: { ...silver, id: "l0", source: "MANUAL" } }), levels)?.updating).toBe(false);
+    expect(toLevelCard(answer({ level: null, progress: { ...answer().progress!, next: null } }), levels)?.updating).toBe(false);
+    expect(toLevelCard(answer({ level: null }))?.updating).toBe(false);
   });
 
   it("shows progress before the first level", () => {

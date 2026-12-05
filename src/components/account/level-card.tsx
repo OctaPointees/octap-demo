@@ -26,7 +26,7 @@ export function LevelCard({ card }: { card: LevelCardData }) {
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-sm text-muted-foreground">Membership level</span>
           <h2 id="level-title" className={cn("font-heading text-2xl font-bold tracking-tight", tier.name)}>
-            {level?.name ?? "No level yet"}
+            {level?.name ?? (card.updating ? "Updating…" : "No level yet")}
           </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -34,6 +34,12 @@ export function LevelCard({ card }: { card: LevelCardData }) {
           {level?.boost && <Chip className={tier.chip}>{level.boost}</Chip>}
         </div>
       </div>
+
+      {card.updating && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Your latest points reach a new level. OctaP is moving you up, which takes a few seconds.
+        </p>
+      )}
 
       {progress && (
         <div className="flex flex-col gap-2">
