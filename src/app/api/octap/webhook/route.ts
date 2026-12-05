@@ -1,3 +1,4 @@
+import { WEBHOOK_SIGNATURE_HEADER } from "@octap/contracts";
 import { constructWebhookEvent, type WebhookEvent } from "@octap/sdk";
 
 import { getOctapWebhookSecret, NotConfiguredError } from "@/lib/env";
@@ -11,8 +12,9 @@ export const dynamic = "force-dynamic";
  * OctaP webhook receiver. The Owner registers `<store URL>/api/octap/webhook` in the
  * OctaP console and puts the secret it shows in OCTAP_WEBHOOK_SECRET.
  *
- * 1. Verifies `x-octap-signature` against the raw body. A bad or missing signature
- *    gets 400 and nothing is stored or logged.
+ * 1. Verifies `x-octap-webhook-signature` (`t=…,v1=…`) against the raw body. A bad or
+ *    missing signature, or one more than 5 minutes old (a replay), gets 400 and nothing
+ *    is stored or logged. The older `x-octap-signature` is not read: it has no timestamp.
  * 2. Stores the event once, keyed by its id (stable across retries and replays). A
  *    repeat answers 200 and changes nothing.
  * 3. Moves the matching `octap_ops` rows forward. No match yet still answers 200: the
@@ -33,7 +35,7 @@ export async function POST(req: Request) {
   const raw = await req.text();
   let event: WebhookEvent;
   try {
-    event = constructWebhookEvent(raw, req.headers.get("x-octap-signature") ?? undefined, secret);
+    event = constructWebhookEvent(raw, req.headers.get(WEBHOOK_SIGNATURE_HEADER) ?? undefined, secret);
   } catch {
     return Response.json({ error: "invalid_signature" }, { status: 400 });
   }
