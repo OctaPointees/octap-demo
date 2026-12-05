@@ -34,9 +34,14 @@ export function useMember() {
   };
 }
 
+/** How long OctaP's level worker takes, with room, before the level is read again. */
+const LEVEL_CHECK_DELAY_MS = 5_000;
+
 /**
  * Marks what an earn, a redemption, a refund or a claim changes as out of date: the balance, the
  * orders and the customer's vouchers. Whatever is on screen reads again; the rest on its next use.
+ * The balance is read once more a few seconds later: OctaP moves the customer's membership level in a
+ * worker after an earn or a refund, so the first read can still show the old level.
  */
 export function useRefreshMember() {
   const { user } = useAuth();
@@ -44,6 +49,7 @@ export function useRefreshMember() {
   const memberId = user?.memberId ?? null;
   return useCallback(async () => {
     if (!memberId) return;
+    setTimeout(() => void queryClient.invalidateQueries({ queryKey: queryKeys.me(memberId) }), LEVEL_CHECK_DELAY_MS);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.me(memberId) }),
       queryClient.invalidateQueries({ queryKey: queryKeys.orders(memberId) }),

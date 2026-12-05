@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { SignInButton } from "@/components/auth/sign-in-button";
 import { useMember } from "@/components/auth/member-provider";
+import { LevelCard } from "@/components/account/level-card";
 import { MyVouchers } from "@/components/rewards/my-vouchers";
 import { StatusPill, type PillTone } from "@/components/rewards/status-pill";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -156,6 +157,8 @@ export function AccountView() {
             note={`${formatPoints(b.lifetimeRedeemed)} redeemed`}
           />
         </section>
+
+        {me.levelCard && <LevelCard card={me.levelCard} />}
 
         <MyVouchers />
 
