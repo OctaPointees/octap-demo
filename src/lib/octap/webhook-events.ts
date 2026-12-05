@@ -36,11 +36,15 @@ function match(column: OpMatch["column"], value: unknown, status: OctapOpStatus 
  * - `credits.earn.confirmed` / `credits.earn.failed`: the earn becomes CONFIRMED / FAILED.
  * - `credits.redemption.confirmed`: a points spend becomes CONFIRMED. For a paid voucher
  *   claim the claim first becomes AVAILABLE (so the CONFIRMED that follows leaves it there).
+ * - `credits.redemption.failed`: a points spend that will never confirm (rejected, or never
+ *   signed) becomes FAILED; OctaP has released the held points.
  * - `credits.reversed`: the original becomes REVERSED; the reversal itself is CONFIRMED.
  * - `voucher.granted`: a free claim becomes the status the event carries (AVAILABLE).
  * - `voucher.redeemed` / `voucher.member_expired`: every op on that voucher becomes
  *   REDEEMED / EXPIRED.
  * - Voucher lifecycle events, `budget.low` and `webhook.test` have no customer: stored only.
+ *   So are the events no store screen shows yet (`membership.*`, `member.created`,
+ *   `voucher.member_expiring`).
  */
 export function effectOf(type: string, data: unknown): EventEffect {
   const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
@@ -63,6 +67,8 @@ export function effectOf(type: string, data: unknown): EventEffect {
         ],
       };
     }
+    case "credits.redemption.failed":
+      return { memberId, matches: match("transaction_id", d.transactionId, "FAILED") };
     case "credits.reversed":
       return {
         memberId,
