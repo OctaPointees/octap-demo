@@ -36,6 +36,11 @@ export interface LevelCard {
     /** "Level reviewed on 6 Dec 2027", when the customer may move down. */
     review: string | null;
   } | null;
+  /**
+   * True while OctaP's level worker hasn't caught up: what counts already passes a level above the
+   * customer's own (the next level OctaP names is more than one step up), so the level is about to move.
+   */
+  updating: boolean;
 }
 
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
@@ -66,6 +71,16 @@ export function toLevelCard(answer: MemberLevelProgress | null, levelIds: readon
   if (!answer || answer.mode === "OFF") return null;
   const { level, progress } = answer;
   if (!level && !progress) return null;
+  const rankOf = (id: string) => levelIds.indexOf(id);
+  const currentRank = level ? rankOf(level.id) : -1;
+  const nextRank = progress?.next ? rankOf(progress.next.id) : -1;
+  const updating =
+    level?.source !== "MANUAL" &&
+    progress !== null &&
+    progress.rule !== "MANUAL" &&
+    nextRank > 0 &&
+    (level === null || currentRank >= 0) &&
+    nextRank > currentRank + 1;
   return {
     level: level
       ? {
@@ -100,6 +115,7 @@ export function toLevelCard(answer: MemberLevelProgress | null, levelIds: readon
               : null,
           }
         : null,
+    updating,
   };
 }
 

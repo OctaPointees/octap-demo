@@ -15,10 +15,21 @@ import { queryErrorText, queryKeys } from "@/lib/query-client";
 export function useMember() {
   const { user } = useAuth();
   const memberId = user?.memberId ?? null;
+  // while OctaP's level worker lags behind the points (levelCard.updating), read again every few
+  // seconds, for a minute at most, so the level card and the level-up notice catch up on their own
+  const updatingReads = useRef(0);
   const query = useQuery({
     queryKey: queryKeys.me(memberId ?? ""),
     queryFn: () => api.get<MeResponse>("/api/me"),
     enabled: memberId !== null,
+    refetchInterval: (q) => {
+      if (!q.state.data?.levelCard?.updating) {
+        updatingReads.current = 0;
+        return false;
+      }
+      updatingReads.current += 1;
+      return updatingReads.current <= LEVEL_UPDATING_MAX_READS ? LEVEL_UPDATING_POLL_MS : false;
+    },
   });
   const { refetch } = query;
   const refresh = useCallback(async () => {
@@ -36,6 +47,10 @@ export function useMember() {
 
 /** How long OctaP's level worker takes, with room, before the level is read again. */
 const LEVEL_CHECK_DELAY_MS = 5_000;
+
+/** While the level lags behind the points: read every 3 seconds, at most 20 times (a minute). */
+const LEVEL_UPDATING_POLL_MS = 3_000;
+const LEVEL_UPDATING_MAX_READS = 20;
 
 /**
  * Marks what an earn, a redemption, a refund or a claim changes as out of date: the balance, the
