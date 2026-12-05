@@ -42,6 +42,7 @@ function match(column: OpMatch["column"], value: unknown, status: OctapOpStatus 
  * - `voucher.granted`: a free claim becomes the status the event carries (AVAILABLE).
  * - `voucher.redeemed` / `voucher.member_expired`: every op on that voucher becomes
  *   REDEEMED / EXPIRED.
+ * - `membership.level.changed`: no op to move; kept with its customer, so the Inspector lists it.
  * - Voucher lifecycle events, `budget.low` and `webhook.test` have no customer: stored only.
  *   So are the events no store screen shows yet (`membership.*`, `member.created`,
  *   `voucher.member_expiring`).
@@ -86,6 +87,8 @@ export function effectOf(type: string, data: unknown): EventEffect {
       return { memberId, matches: match("voucher_ownership_id", d.voucherOwnershipId, "REDEEMED") };
     case "voucher.member_expired":
       return { memberId, matches: match("voucher_ownership_id", d.voucherOwnershipId, "EXPIRED") };
+    case "membership.level.changed":
+      return { memberId, matches: [] };
     default:
       return { memberId: null, matches: [] };
   }

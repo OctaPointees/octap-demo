@@ -94,6 +94,32 @@ export function getVnpayEnv(): VnpayEnv | null {
     : null;
 }
 
+export interface EmailEnv {
+  /** The Gmail address the store sends from. */
+  user: string;
+  /** A Google app password for that account (Google Account > Security > App passwords). */
+  appPassword: string;
+  /** The From header: `EMAIL_FROM`, or `Thread & Co. <GMAIL_USER>`. Gmail sends only as its own address. */
+  from: string;
+}
+
+/**
+ * Gmail settings for customer emails; null until `GMAIL_USER` and `GMAIL_APP_PASSWORD` are set, and
+ * then the store only logs the emails it would send (`customer_emails.status = 'logged'`).
+ */
+export function getEmailEnv(): EmailEnv | null {
+  const user = read("GMAIL_USER");
+  // Google shows the app password in groups of four; the spaces are not part of it
+  const appPassword = read("GMAIL_APP_PASSWORD")?.replace(/\s+/g, "");
+  if (!user || !appPassword) return null;
+  return { user, appPassword, from: read("EMAIL_FROM") ?? `"Thread & Co." <${user}>` };
+}
+
+/** The store's public URL (`https://shop.example`), for links in emails; null leaves them out. */
+export function getStoreUrl(): string | null {
+  return read("STORE_URL")?.replace(/\/+$/, "") ?? null;
+}
+
 /** Names of required server variables that are missing, for the config notice. */
 export function missingServerEnv(): string[] {
   const required = [

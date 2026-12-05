@@ -33,10 +33,26 @@ export interface ActivityOp {
   webhooks: ActivityWebhook[];
 }
 
+/** An email the store sent the customer because of a webhook, e.g. on a level up. */
+export interface ActivityEmail {
+  id: string;
+  eventId: string;
+  kind: string;
+  toEmail: string | null;
+  subject: string;
+  bodyText: string;
+  /** `sent`, `logged` (no email provider set up), `skipped`, `failed`, or `sending`. */
+  status: string;
+  error: string | null;
+  createdAt: string;
+}
+
 export interface ActivityResponse {
   ops: ActivityOp[];
   /** The member's webhooks that match none of the ops listed, newest first. */
   otherWebhooks: ActivityWebhook[];
+  /** Emails the store sent the member, newest first. */
+  emails: ActivityEmail[];
   serverTime: string;
 }
 
@@ -53,6 +69,7 @@ const METHODS: Record<OctapOpKind, string> = {
 
 const OP_LIMIT = 25;
 const EVENT_LIMIT = 100;
+const EMAIL_LIMIT = 10;
 
 /** Field names whose values never reach the browser: keys, tokens, signatures, bytes to sign. */
 const HIDDEN_KEY = /token|signature|secret|api[-_]?key|authorization|password|bytes|jwt|proof|salt/i;
@@ -72,6 +89,18 @@ function redact(value: unknown, depth = 0): unknown {
     );
   }
   return value;
+}
+
+interface EmailRow {
+  id: string;
+  event_id: string;
+  kind: string;
+  to_email: string | null;
+  subject: string;
+  body_text: string;
+  status: string;
+  error: string | null;
+  created_at: string;
 }
 
 interface EventRow {
@@ -94,7 +123,7 @@ export async function GET(req: Request) {
 
     await backfillMemberEvents(member.memberId);
 
-    const [opsResult, eventsResult] = await Promise.all([
+    const [opsResult, eventsResult, emailsResult] = await Promise.all([
       db
         .from("octap_ops")
         .select("*")
@@ -107,9 +136,16 @@ export async function GET(req: Request) {
         .eq("member_id", member.memberId)
         .order("received_at", { ascending: false })
         .limit(EVENT_LIMIT),
+      db
+        .from("customer_emails")
+        .select("id, event_id, kind, to_email, subject, body_text, status, error, created_at")
+        .eq("member_id", member.memberId)
+        .order("created_at", { ascending: false })
+        .limit(EMAIL_LIMIT),
     ]);
     if (opsResult.error) throw new Error(`could not read octap_ops: ${opsResult.error.message}`);
     if (eventsResult.error) throw new Error(`could not read webhook events: ${eventsResult.error.message}`);
+    if (emailsResult.error) throw new Error(`could not read customer emails: ${emailsResult.error.message}`);
 
     const rows = (opsResult.data ?? []) as OctapOpRow[];
     const ops: ActivityOp[] = rows.map((row) => ({
@@ -155,7 +191,19 @@ export async function GET(req: Request) {
       for (const op of targets) op.webhooks.unshift(hook); // events are newest first; keep each op's oldest first
     }
 
-    const body: ActivityResponse = { ops, otherWebhooks, serverTime: new Date().toISOString() };
+    const emails: ActivityEmail[] = ((emailsResult.data ?? []) as EmailRow[]).map((row) => ({
+      id: row.id,
+      eventId: row.event_id,
+      kind: row.kind,
+      toEmail: row.to_email,
+      subject: row.subject,
+      bodyText: row.body_text,
+      status: row.status,
+      error: row.error,
+      createdAt: row.created_at,
+    }));
+
+    const body: ActivityResponse = { ops, otherWebhooks, emails, serverTime: new Date().toISOString() };
     return Response.json(body, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return customerErrorResponse(error);

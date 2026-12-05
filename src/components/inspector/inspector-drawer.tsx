@@ -3,6 +3,7 @@
 import { Activity, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 
+import { EmailLine } from "@/components/inspector/email-line";
 import { OpRow, WebhookLine } from "@/components/inspector/op-row";
 import { ACTIVITY_REFRESH_MS, useActivity } from "@/components/inspector/use-activity";
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,7 @@ function InspectorBody({ open }: { open: boolean }) {
               <Skeleton key={i} className="h-14 w-full" />
             ))}
           </div>
-        ) : data.ops.length === 0 && data.otherWebhooks.length === 0 ? (
+        ) : data.ops.length === 0 && data.otherWebhooks.length === 0 && data.emails.length === 0 ? (
           <p className="px-4 py-8 text-center text-sm text-muted-foreground">
             No OctaP calls yet. Sign-in checks, earns, redemptions and vouchers appear here as they happen.
           </p>
@@ -58,6 +59,18 @@ function InspectorBody({ open }: { open: boolean }) {
                 <OpRow key={op.id} op={op} />
               ))}
             </ul>
+            {data.emails.length > 0 && (
+              <section className="border-t px-4 py-3">
+                <h3 className="mb-2 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+                  Emails from the store
+                </h3>
+                <ul className="space-y-1.5">
+                  {data.emails.map((email) => (
+                    <EmailLine key={email.id} email={email} />
+                  ))}
+                </ul>
+              </section>
+            )}
             {data.otherWebhooks.length > 0 && (
               <section className="border-t px-4 py-3">
                 <h3 className="mb-2 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
