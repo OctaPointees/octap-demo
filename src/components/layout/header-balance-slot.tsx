@@ -14,13 +14,13 @@ import { formatPoints } from "@/lib/points";
  */
 export function HeaderBalanceSlot() {
   const { me, loading } = useMember();
-  if (!me) return loading ? <Skeleton className="h-7 w-24 rounded-full" /> : null;
+  if (!me) return loading ? <Skeleton className="h-8 w-24 rounded-full" /> : null;
 
   const { confirmedBalance, pendingEarn } = me.balance;
   return (
     <Link
       href="/account"
-      className="flex items-center gap-2 rounded-full border px-3 py-1 text-sm transition-colors hover:bg-muted"
+      className="flex h-8 items-center gap-2 rounded-full border px-3 text-sm transition-colors hover:bg-muted"
       aria-label={`${formatPoints(confirmedBalance)} points${pendingEarn > 0 ? `, ${formatPoints(pendingEarn)} pending` : ""}`}
     >
       <Coins className="size-4 text-amber-600" aria-hidden />

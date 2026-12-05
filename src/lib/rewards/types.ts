@@ -52,13 +52,9 @@ export interface MemberVoucher {
   pointsCost: number | null;
 }
 
-/** What the use route returns: the bytes the customer's device signs. */
+/** What the use route returns: the bytes the customer's device signs, once for all its vouchers. */
 export interface UseView {
-  ownershipId: string;
-  serialCode: string;
-  title: string;
-  discountType: string | null;
-  discountValue: string | null;
+  vouchers: { ownershipId: string; serialCode: string; title: string }[];
   digest: string;
   transactionBytes: string;
 }

@@ -49,17 +49,47 @@ export interface OrderRow {
   recipient_name: string | null;
   recipient_phone: string | null;
   shipping_address: string | null;
-  voucher_ownership_id: string | null;
-  voucher_title: string | null;
+  /** What the order's vouchers take off together (the sum of their `discount_minor`). */
   voucher_discount_minor: number;
-  voucher_state: "selected" | "used" | null;
+  /** The order's vouchers (`order_vouchers`), sorted by `position` once loaded. */
+  order_vouchers: OrderVoucherRow[];
   payment_provider: string | null;
   payment_ref: string | null;
   created_at: string;
 }
 
+/** One voucher on an order: a row of `order_vouchers`. */
+export interface OrderVoucherRow {
+  ownership_id: string;
+  /** Null only on a voucher carried over from before stacking, as are its serial and terms. */
+  voucher_id: string | null;
+  serial_code: string | null;
+  title: string;
+  discount_type: "FIXED_AMOUNT" | "PERCENTAGE" | null;
+  /** `numeric`: PostgREST may send it as a string. */
+  discount_value: number | string | null;
+  max_discount_minor: number | null;
+  discount_minor: number;
+  state: "selected" | "used";
+  position: number;
+  /** Set once the order is refunded: whether the used voucher was given back as a new one. */
+  return_state: "returned" | "not_returned" | null;
+  return_note: string | null;
+}
+
 const ORDER_COLUMNS =
-  "id, member_id, status, subtotal_minor, points_redeemed, discount_minor, total_paid_minor, shipping_minor, charge_minor, recipient_name, recipient_phone, shipping_address, voucher_ownership_id, voucher_title, voucher_discount_minor, voucher_state, payment_provider, payment_ref, created_at";
+  "id, member_id, status, subtotal_minor, points_redeemed, discount_minor, total_paid_minor, shipping_minor, charge_minor, recipient_name, recipient_phone, shipping_address, voucher_discount_minor, payment_provider, payment_ref, created_at, order_vouchers(ownership_id, voucher_id, serial_code, title, discount_type, discount_value, max_discount_minor, discount_minor, state, position, return_state, return_note)";
+
+/** Puts an order's vouchers in the order they were added. */
+function withSortedVouchers<T extends OrderRow>(order: T): T {
+  order.order_vouchers = [...(order.order_vouchers ?? [])].sort((a, b) => a.position - b.position);
+  return order;
+}
+
+/** Whether the order has vouchers waiting to be used on chain (selected, not used yet). */
+export function hasSelectedVouchers(order: OrderRow): boolean {
+  return order.order_vouchers.some((v) => v.state === "selected");
+}
 
 const MAX_LINES = 20;
 const MAX_QTY = 10;
@@ -83,17 +113,17 @@ export async function loadOrder(orderId: string, memberId: string): Promise<Orde
     .maybeSingle<OrderRow>();
   if (error) throw new Error(`Could not load order ${orderId}: ${error.message}`);
   if (!data) throw new OrderError(404, "order_not_found", "Order not found.");
-  return data;
+  return withSortedVouchers(data);
 }
 
-async function reloadOrder(orderId: string): Promise<OrderRow> {
+export async function reloadOrder(orderId: string): Promise<OrderRow> {
   const { data, error } = await getSupabaseAdmin()
     .from("orders")
     .select(ORDER_COLUMNS)
     .eq("id", orderId)
     .single<OrderRow>();
   if (error) throw new Error(`Could not load order ${orderId}: ${error.message}`);
-  return data;
+  return withSortedVouchers(data);
 }
 
 interface ItemRow {
@@ -279,12 +309,12 @@ export async function payOrder(orderId: string, memberId: string): Promise<PayRe
 
   // a signed redemption still settling could change the total after payment
   if (order.status === "pending") await assertNoRedemptionInFlight(order);
-  // a selected voucher must be used on chain (signed when paying) before the total is charged
-  if (order.status === "pending" && order.voucher_state === "selected") {
+  // selected vouchers must be used on chain (signed when paying) before the total is charged
+  if (order.status === "pending" && hasSelectedVouchers(order)) {
     await settleOrderVoucher(order);
     order = await reloadOrder(order.id);
-    if (order.voucher_state === "selected") {
-      throw new OrderError(409, "voucher_unsigned", "Confirm the voucher before paying, or remove it.");
+    if (hasSelectedVouchers(order)) {
+      throw new OrderError(409, "voucher_unsigned", "Confirm the vouchers before paying, or remove them.");
     }
   }
   // the goods before the money: nothing is charged for an order whose items are gone
@@ -602,14 +632,15 @@ function buildView(
     pointsRedeemed: order.points_redeemed,
     discountMinor: order.discount_minor,
     totalPaidMinor: order.total_paid_minor,
-    voucher: order.voucher_ownership_id
-      ? {
-          ownershipId: order.voucher_ownership_id,
-          title: order.voucher_title ?? "Voucher",
-          discountMinor: order.voucher_discount_minor,
-          state: order.voucher_state ?? "selected",
-        }
-      : null,
+    vouchers: order.order_vouchers.map((v) => ({
+      ownershipId: v.ownership_id,
+      title: v.title,
+      discountMinor: v.discount_minor,
+      state: v.state,
+      returnState: v.return_state,
+      returnNote: v.return_note,
+    })),
+    voucherDiscountMinor: order.voucher_discount_minor,
     shippingMinor: order.shipping_minor,
     chargeMinor: order.charge_minor,
     shipping:

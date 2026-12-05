@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { OctaApiError, OctaNetworkError } from "@octap/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,6 +16,9 @@ const earns: { idempotencyKey: string; purchaseAmount: number }[] = [];
 const vouchers: unknown[] = [];
 const reversals: { transactionId: string; idempotencyKey: string }[] = [];
 const voucherUses: string[] = [];
+/** Each `reissueVoucher` call, and what a voucher's reissue answers instead of a new voucher. */
+const reissues: { ownershipId: string; idempotencyKey: string }[] = [];
+const reissueErrors = new Map<string, Error>();
 vi.mock("@/lib/octap/server", () => ({
   isOctapConfigured: () => true,
   getOctapClient: () => ({
@@ -37,9 +41,26 @@ vi.mock("@/lib/octap/server", () => ({
       reversals.push({ transactionId: req.transactionId, idempotencyKey: req.idempotencyKey });
       return { transactionId: `rev-${req.idempotencyKey}`, status: "PENDING" };
     },
-    async prepareVoucherUse(req: { serialCode: string; idempotencyKey: string }) {
-      voucherUses.push(req.serialCode);
-      return { voucherOwnershipId: "x", serialCode: req.serialCode, voucherTitle: "x", status: "AVAILABLE", digest: "d", transactionBytes: "b" };
+    async reissueVoucher(ownershipId: string, req: { idempotencyKey: string; reason: string }) {
+      reissues.push({ ownershipId, idempotencyKey: req.idempotencyKey });
+      const refusal = reissueErrors.get(ownershipId);
+      if (refusal) throw refusal;
+      return { voucherOwnershipId: `new-${ownershipId}`, serialCode: `NEW-${ownershipId}`, status: "RESERVED" };
+    },
+    async prepareVoucherUse(req: { serialCodes: string[]; idempotencyKey: string; orderReference?: string }) {
+      voucherUses.push(...req.serialCodes);
+      return {
+        vouchers: req.serialCodes.map((serialCode) => ({
+          voucherOwnershipId: serialCode.replace("TEST-", ""),
+          voucherId: "x",
+          serialCode,
+          voucherTitle: "x",
+          status: "AVAILABLE",
+        })),
+        digest: "d",
+        transactionBytes: "b",
+        orderReference: req.orderReference ?? null,
+      };
     },
   }),
 }));
@@ -47,36 +68,12 @@ vi.mock("@/lib/octap/server", () => ({
 function usedVoucher(id: string, status: "AVAILABLE" | "REDEEMED", value = "20000") {
   return {
     id,
+    voucherId: `kind-${id}`,
     serialCode: `TEST-${id}`,
     status,
     voucher: { title: "Giảm 20.000đ", discountType: "FIXED_AMOUNT", discountValue: value, terms: {} },
   };
 }
-
-describe("voucherDiscount", async () => {
-  const { voucherDiscount } = await import("@/lib/orders/voucher");
-  it("takes an amount off, at most the goods", () => {
-    expect(voucherDiscount({ discountType: "FIXED_AMOUNT", discountValue: "20000.00" } as never, 150_000)).toEqual({
-      ok: true,
-      discountMinor: 20_000,
-    });
-    expect(voucherDiscount({ discountType: "FIXED_AMOUNT", discountValue: "500000" } as never, 150_000)).toEqual({
-      ok: true,
-      discountMinor: 150_000,
-    });
-  });
-  it("takes a percentage off, rounded down and capped", () => {
-    const pct = { discountType: "PERCENTAGE", discountValue: "15", terms: { maxDiscountVnd: 50_000 } };
-    expect(voucherDiscount(pct as never, 199_999)).toEqual({ ok: true, discountMinor: 29_999 });
-    expect(voucherDiscount(pct as never, 1_000_000)).toEqual({ ok: true, discountMinor: 50_000 });
-  });
-  it("refuses below the minimum order and a voucher that isn't money off", () => {
-    const min = { discountType: "FIXED_AMOUNT", discountValue: "20000", terms: { minOrderVnd: 300_000 } };
-    expect(voucherDiscount(min as never, 299_000)).toMatchObject({ ok: false });
-    expect(voucherDiscount(min as never, 300_000)).toEqual({ ok: true, discountMinor: 20_000 });
-    expect(voucherDiscount({ discountType: "FREE_ITEM", discountValue: null } as never, 300_000)).toMatchObject({ ok: false });
-  });
-});
 
 const hasDb = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 const SHIPPING = { recipientName: "Nguyễn Văn A", phone: "0912 345 678", address: "12 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội" };
@@ -109,6 +106,8 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     vouchers.length = 0;
     reversals.length = 0;
     voucherUses.length = 0;
+    reissues.length = 0;
+    reissueErrors.clear();
     // earlier tests' orders still point at the variant, so it is reset in place, not recreated
     const { error } = await db
       .from("product_variants")
@@ -216,15 +215,65 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     const voucher = await import("@/lib/orders/voucher");
     const selected = await voucher.selectOrderVoucher(order.id, member, { serialCode: `TEST-${ownership}` });
     expect(selected).toMatchObject({
-      voucher: { ownershipId: ownership, discountMinor: 20_000, state: "selected" },
+      vouchers: [{ ownershipId: ownership, discountMinor: 20_000, state: "selected" }],
       totalPaidMinor: 180_000,
       chargeMinor: 210_000,
     });
     // not used on chain yet: payment waits for it
     await expect(service.payOrder(order.id, member)).rejects.toMatchObject({ status: 409, code: "voucher_unsigned" });
     expect(await stock()).toBe(1);
-    const removed = await voucher.removeOrderVoucher(order.id, member);
-    expect(removed).toMatchObject({ voucher: null, totalPaidMinor: 200_000, chargeMinor: 230_000 });
+    const removed = await voucher.removeOrderVoucher(order.id, member, { ownershipId: ownership });
+    expect(removed).toMatchObject({ vouchers: [], totalPaidMinor: 200_000, chargeMinor: 230_000 });
+  });
+
+  it("stacks up to 3 vouchers, one of each kind: amounts off first, then each percent of what is left", async () => {
+    const order = await place();
+    const [pct, twenty, thirty, ten, twin] = Array.from({ length: 5 }, () => randomUUID());
+    vouchers.push(
+      { ...usedVoucher(pct, "AVAILABLE"), voucher: { title: "10%", discountType: "PERCENTAGE", discountValue: "10", terms: {} } },
+      usedVoucher(twenty, "AVAILABLE", "20000"),
+      usedVoucher(thirty, "AVAILABLE", "30000"),
+      usedVoucher(ten, "AVAILABLE", "10000"),
+      { ...usedVoucher(twin, "AVAILABLE"), voucherId: `kind-${twenty}` },
+    );
+    const voucher = await import("@/lib/orders/voucher");
+    const select = (id: string) => voucher.selectOrderVoucher(order.id, member, { serialCode: `TEST-${id}` });
+
+    expect(await select(pct)).toMatchObject({ vouchers: [{ ownershipId: pct, discountMinor: 20_000 }], totalPaidMinor: 180_000 });
+    // 20.000 ₫ off first, then 10% of the 180.000 ₫ left
+    expect(await select(twenty)).toMatchObject({
+      vouchers: [
+        { ownershipId: pct, discountMinor: 18_000 },
+        { ownershipId: twenty, discountMinor: 20_000 },
+      ],
+      voucherDiscountMinor: 38_000,
+      totalPaidMinor: 162_000,
+    });
+
+    const quote = await voucher.getOrderVoucherQuote(order.id, member);
+    expect(quote).toMatchObject({ state: "open", count: 2, max: 3 });
+    expect(quote.options.find((o) => o.ownershipId === twin)).toMatchObject({ discountMinor: null });
+    // 50.000 ₫ off, then 10% of 150.000 ₫: 27.000 ₫ more than now
+    expect(quote.options.find((o) => o.ownershipId === thirty)).toMatchObject({ discountMinor: 27_000 });
+
+    await expect(select(twin)).rejects.toMatchObject({ code: "voucher_same_kind" });
+    expect(await select(thirty)).toMatchObject({ totalPaidMinor: 135_000 });
+    await expect(select(ten)).rejects.toMatchObject({ code: "voucher_limit" });
+    expect(await voucher.getOrderVoucherQuote(order.id, member)).toMatchObject({ state: "full", count: 3 });
+
+    // taking one off prices the others again
+    expect(await voucher.removeOrderVoucher(order.id, member, { ownershipId: twenty })).toMatchObject({
+      vouchers: [
+        { ownershipId: pct, discountMinor: 17_000 },
+        { ownershipId: thirty, discountMinor: 30_000 },
+      ],
+      totalPaidMinor: 153_000,
+    });
+
+    // one signature for all of them
+    const { use } = await voucher.prepareOrderVoucher(order.id, member);
+    expect(voucherUses).toEqual([`TEST-${pct}`, `TEST-${thirty}`]);
+    expect(use?.vouchers.map((v) => v.ownershipId)).toEqual([pct, thirty]);
   });
 
   it("confirms the voucher only once used on chain for this order, then earns on the discounted goods", async () => {
@@ -237,10 +286,12 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     // signed but not yet marked used on chain: the browser asks again
     await expect(voucher.confirmOrderVoucher(order.id, member)).rejects.toMatchObject({ status: 409, code: "confirming" });
     vouchers[0] = usedVoucher(ownership, "REDEEMED");
-    expect(await voucher.confirmOrderVoucher(order.id, member)).toMatchObject({ voucher: { state: "used" } });
+    expect(await voucher.confirmOrderVoucher(order.id, member)).toMatchObject({ vouchers: [{ state: "used" }] });
     // confirming again is a no-op, and a used voucher can't be removed
     await voucher.confirmOrderVoucher(order.id, member);
-    await expect(voucher.removeOrderVoucher(order.id, member)).rejects.toMatchObject({ code: "voucher_used" });
+    await expect(voucher.removeOrderVoucher(order.id, member, { ownershipId: ownership })).rejects.toMatchObject({
+      code: "voucher_used",
+    });
     const { order: paid } = await service.payOrder(order.id, member);
     expect(paid.chargeMinor).toBe(210_000);
     expect(earns).toEqual([{ idempotencyKey: `earn-${order.id}`, purchaseAmount: 180_000 }]);
@@ -263,7 +314,10 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     await preparedUse(b.id, ownership);
     await expect(voucher.confirmOrderVoucher(b.id, member)).rejects.toMatchObject({ code: "voucher_used_elsewhere" });
     // b can drop it and pay full price
-    expect(await voucher.removeOrderVoucher(b.id, member)).toMatchObject({ voucher: null, totalPaidMinor: 200_000 });
+    expect(await voucher.removeOrderVoucher(b.id, member, { ownershipId: ownership })).toMatchObject({
+      vouchers: [],
+      totalPaidMinor: 200_000,
+    });
   });
 
   it("confirms a voucher used for the order but never confirmed, when paying", async () => {
@@ -276,7 +330,7 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     await preparedUse(order.id, ownership);
     vouchers[0] = usedVoucher(ownership, "REDEEMED");
     const { order: paid } = await service.payOrder(order.id, member);
-    expect(paid).toMatchObject({ status: "paid", totalPaidMinor: 180_000, voucher: { state: "used" } });
+    expect(paid).toMatchObject({ status: "paid", totalPaidMinor: 180_000, vouchers: [{ state: "used" }] });
   });
   /** An order whose points were spent at checkout: what finalizeRedemption leaves behind. */
   async function withPointsSpent(orderId: string, points: number) {
@@ -335,6 +389,43 @@ describe.skipIf(!hasDb)("storefront orders (local Supabase)", () => {
     const { order: paid } = await service.payOrder(order.id, member);
     expect(paid.status).toBe("paid");
     expect(await stock()).toBe(0);
+  });
+
+  it("gives a refunded order's used vouchers back once, and goes on when one can't be", async () => {
+    const order = await place();
+    const [kept, expiring, flaky] = [randomUUID(), randomUUID(), randomUUID()];
+    await db.from("order_vouchers").insert(
+      [kept, expiring, flaky].map((ownership_id, i) => ({
+        order_id: order.id,
+        ownership_id,
+        voucher_id: `kind-${ownership_id}`,
+        title: `Voucher ${i + 1}`,
+        discount_minor: 10_000,
+        state: "used",
+        position: i + 1,
+      })),
+    );
+    reissueErrors.set(expiring, new OctaApiError(400, "Bad Request", {}, "The voucher expires in under 24 hours"));
+    reissueErrors.set(flaky, new OctaNetworkError(new Error("socket hang up")));
+    const { returnOrderVouchers } = await import("@/lib/orders/voucher-return");
+
+    // an unknown outcome stops the refund
+    expect((await returnOrderVouchers(order.id, member))?.status).toBe(502);
+    // pressing Refund again only retries that one, under the same key
+    reissueErrors.delete(flaky);
+    expect(await returnOrderVouchers(order.id, member)).toBeNull();
+    expect(reissues.map((r) => r.ownershipId)).toEqual([kept, expiring, flaky, flaky]);
+    expect(reissues[3].idempotencyKey).toBe(reissues[2].idempotencyKey);
+
+    const view = await service.getOrderView(order.id);
+    expect(view.vouchers).toMatchObject([
+      { ownershipId: kept, returnState: "returned" },
+      { ownershipId: expiring, returnState: "not_returned", returnNote: "The voucher expires in under 24 hours" },
+      { ownershipId: flaky, returnState: "returned" },
+    ]);
+    // nothing is left to give back
+    expect(await returnOrderVouchers(order.id, member)).toBeNull();
+    expect(reissues).toHaveLength(4);
   });
 
   it("releases holds nobody paid: 15 minutes pending, 30 minutes at the provider", async () => {

@@ -1,42 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
-import type { CatalogResponse } from "@/app/api/vouchers/route";
-import { errorText, onRewardsChanged, useMyVouchers } from "@/components/rewards/rewards-client";
+import { errorText, useMyVouchers, useVoucherCatalog } from "@/components/rewards/rewards-client";
 import { VoucherCard } from "@/components/rewards/voucher-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api } from "@/lib/api";
-import type { CatalogVoucher } from "@/lib/rewards/types";
 
 /** The organization's claimable vouchers. Browsing needs no sign-in; claiming does. */
 export function RewardsCatalog() {
-  const [vouchers, setVouchers] = useState<CatalogVoucher[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const catalog = useVoucherCatalog();
   const mine = useMyVouchers();
-
-  useEffect(() => {
-    let active = true;
-    const load = () =>
-      api
-        .get<CatalogResponse>("/api/vouchers", { anonymous: true })
-        .then((data) => {
-          if (!active) return;
-          setVouchers(data.vouchers);
-          setError(null);
-        })
-        .catch((e: unknown) => {
-          if (active) setError(errorText(e));
-        });
-    void load();
-    // supply ("n left") changes after every claim
-    const off = onRewardsChanged(() => void load());
-    return () => {
-      active = false;
-      off();
-    };
-  }, []);
+  const vouchers = catalog.data ?? null;
+  // a failed re-read keeps the vouchers on screen; the error shows only when there is nothing to show
+  const error = !vouchers && catalog.error ? errorText(catalog.error) : null;
 
   if (error) {
     return (

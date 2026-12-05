@@ -88,20 +88,40 @@ export async function claimKey(memberId: string, voucherId: string): Promise<str
   return `${prefix}${latest.n + 1}`;
 }
 
-/** Keys allow 100 characters; a long serial is shortened to a stable hash. */
-function voucherUsePrefix(serialCode: string): string {
-  const tag = serialCode.length <= 80 ? serialCode : createHash("sha256").update(serialCode).digest("hex").slice(0, 32);
+/**
+ * The key for reissuing a used voucher (OCT-263). Attempt 1, and the same key on every retry, so
+ * an unknown outcome never reissues twice. Attempt n + 1 only once the latest attempt is over
+ * without a voucher: it FAILED, or the chain refused the new voucher (CANCELLED), which OctaP
+ * lets the store try again with a new key.
+ */
+export async function voucherReissueKey(memberId: string, ownershipId: string): Promise<string> {
+  const prefix = `reissue-${ownershipId}-`;
+  const latest = await latestAttempt("voucher_reissue", memberId, prefix);
+  if (!latest) return `${prefix}1`;
+  if (latest.row.status === "FAILED" || latest.row.status === "CANCELLED") return `${prefix}${latest.n + 1}`;
+  return latest.key;
+}
+
+/**
+ * One use is one order's set of vouchers: Core answers 409 to the same key with another set or
+ * another `orderReference`, so both are in the key, as a stable hash (keys allow 100 characters).
+ */
+function voucherUsePrefix(orderId: string, serialCodes: readonly string[]): string {
+  const tag = createHash("sha256")
+    .update([orderId, ...[...serialCodes].sort()].join("|"))
+    .digest("hex")
+    .slice(0, 32);
   return `use-${tag}-`;
 }
 
 /**
- * The key for using this voucher. Attempt n + 1 only after the latest attempt FAILED. Core's
+ * The key for using these vouchers on this order. Attempt n + 1 only after the latest attempt FAILED. Core's
  * 409 "prepare it again with a new key" is not always visible in `octap_ops` (a prepared use is
  * recorded as AVAILABLE, a settled status, so later errors are not stored on it): the use route
  * catches that 409 itself and calls `nextVoucherUseKey`.
  */
-export async function voucherUseKey(memberId: string, serialCode: string): Promise<string> {
-  const prefix = voucherUsePrefix(serialCode);
+export async function voucherUseKey(memberId: string, orderId: string, serialCodes: readonly string[]): Promise<string> {
+  const prefix = voucherUsePrefix(orderId, serialCodes);
   const latest = await latestAttempt("voucher_use", memberId, prefix);
   if (!latest) return `${prefix}1`;
   if (latest.row.status === "FAILED" || isPrepareAgain(latest.row.error)) return `${prefix}${latest.n + 1}`;

@@ -125,7 +125,7 @@ async function setOpStatus(op: OctapOpRow | undefined, status: "CONFIRMED" | "FA
   if (error) console.error(`Could not set op ${op.id} to ${status}`, error.message);
 }
 
-/** The goods total points can still pay for: the subtotal less a voucher used at checkout. */
+/** The goods total points can still pay for: the subtotal less the vouchers used at checkout. */
 function goodsAfterVoucher(order: OrderRow): number {
   return Math.max(0, order.subtotal_minor - order.voucher_discount_minor);
 }
@@ -143,7 +143,7 @@ async function applyDiscount(order: OrderRow, reserve: OctapOpRow): Promise<void
       points_redeemed: pointsAmount,
       // VND has no minor unit, so the major-unit discountAmount is also discount_minor
       discount_minor: discountAmount,
-      // a voucher (applied first) has already taken its share of the goods
+      // vouchers (applied first) have already taken their share of the goods
       total_paid_minor: Math.max(0, goodsAfterVoucher(order) - discountAmount),
     })
     .eq("id", order.id)

@@ -3,7 +3,7 @@
 import { ChevronRight, Package } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { SignInButton } from "@/components/auth/sign-in-button";
@@ -13,11 +13,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { OrderListResponse } from "@/app/api/orders/route";
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { formatVnd } from "@/lib/money";
 import { STATUS_LABEL } from "@/lib/orders/labels";
 import type { OrderSummary } from "@/lib/orders/types";
 import { formatPoints } from "@/lib/points";
+import { queryErrorText, queryKeys } from "@/lib/query-client";
 
 const DATE = new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" });
 
@@ -33,25 +34,16 @@ function pointsLine(order: OrderSummary): string | null {
 
 /** The signed-in customer's orders, newest first. The server lists only their own. */
 export function OrdersView() {
-  const { status, expireSession } = useAuth();
-  const [orders, setOrders] = useState<OrderSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (status !== "signed-in") return;
-    let active = true;
-    api.get<OrderListResponse>("/api/orders").then(
-      (body) => active && setOrders(body.orders),
-      (e: unknown) => {
-        if (!active) return;
-        if (e instanceof ApiError && e.status === 401) expireSession();
-        setError(e instanceof Error ? e.message : String(e));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [status, expireSession]);
+  const { status, user } = useAuth();
+  const memberId = user?.memberId ?? null;
+  const ordersQuery = useQuery({
+    queryKey: queryKeys.orders(memberId ?? ""),
+    queryFn: () => api.get<OrderListResponse>("/api/orders").then((body) => body.orders),
+    enabled: status === "signed-in" && memberId !== null,
+  });
+  const orders: OrderSummary[] | null = memberId ? (ordersQuery.data ?? null) : null;
+  // a failed re-read keeps the list on screen; the error shows only when there is nothing to show
+  const error = !orders && ordersQuery.error ? queryErrorText(ordersQuery.error) : null;
 
   if (status === "unconfigured") {
     return (

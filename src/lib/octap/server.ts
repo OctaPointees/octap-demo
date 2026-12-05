@@ -24,6 +24,7 @@ export function getOctapClient(): OctaPointClient {
   client = new OctaPointClient({
     ...(env.apiUrl ? { baseUrl: env.apiUrl } : {}),
     credentials: { apiKey: env.apiKey },
+    organizationId: env.orgId,
   });
   return client;
 }

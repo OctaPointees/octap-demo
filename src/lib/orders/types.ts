@@ -60,6 +60,20 @@ export interface EarnView {
   canRetry: boolean;
 }
 
+/** One voucher on an order. */
+export interface OrderVoucherView {
+  ownershipId: string;
+  title: string;
+  discountMinor: number;
+  state: "selected" | "used";
+  /**
+   * After a refund: `returned` when OctaP reissued it as a new voucher of the same kind,
+   * `not_returned` when it refused (see `returnNote`). Null before.
+   */
+  returnState: "returned" | "not_returned" | null;
+  returnNote: string | null;
+}
+
 export interface OrderView {
   id: string;
   status: OrderStatus;
@@ -67,10 +81,13 @@ export interface OrderView {
   pointsRedeemed: number;
   discountMinor: number;
   /**
-   * A voucher at checkout; applied before points, never to the shipping fee. `selected` already
-   * discounts the order and is used on chain (signed) when the customer pays.
+   * Vouchers at checkout, up to 3, in the order added; applied before points, never to the
+   * shipping fee. `selected` already discounts the order; all of them are used on chain together
+   * (one signature) when the customer pays.
    */
-  voucher: { ownershipId: string; title: string; discountMinor: number; state: "selected" | "used" } | null;
+  vouchers: OrderVoucherView[];
+  /** What the vouchers take off together. */
+  voucherDiscountMinor: number;
   /** The goods total after the voucher and points discounts: what points are earned on. */
   totalPaidMinor: number;
   /** The flat shipping fee. It is paid, but earns no points. */

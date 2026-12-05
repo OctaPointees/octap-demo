@@ -103,7 +103,7 @@ export function InspectorDrawer() {
       <Sheet open={open} onOpenChange={setOpen} modal={false}>
         <SheetContent
           side="right"
-          className="w-full gap-0 p-0 sm:max-w-md data-[side=right]:sm:max-w-md"
+          className="w-full gap-0 p-0 sm:max-w-md data-[side=right]:sm:max-w-md data-[side=right]:lg:w-[max(28rem,33.333vw)]"
           onInteractOutside={(e) => e.preventDefault()}
           onOpenAutoFocus={(e) => e.preventDefault()}
         >

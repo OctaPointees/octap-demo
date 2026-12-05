@@ -15,6 +15,7 @@ export type OctapOpKind =
   | "reverse"
   | "voucher_claim"
   | "voucher_use"
+  | "voucher_reissue"
   | "verify_customer";
 
 export interface OctapOpContext {
@@ -55,13 +56,19 @@ function str(value: unknown): string | null {
  * - reverse: `reversalTransactionId` (no status field; success means CONFIRMED)
  * - verify_customer: no status field; success means CONFIRMED
  * - claim / grant / prepare / finalize use: `voucherOwnershipId`, `status`
- *   (VoucherOwnershipStatus), and on claims an optional `transactionId`
+ *   (VoucherOwnershipStatus), and on claims an optional `transactionId`. A use of several
+ *   vouchers (`vouchers: [...]`) is matched on its first voucher.
  */
 export function extractMatchKeys(kind: OctapOpKind, response: unknown): MatchKeys {
   const r = (response ?? {}) as Record<string, unknown>;
+  // a use of several vouchers answers `vouchers: [...]`, all used or none: the first one stands
+  // for the use, so its `voucher.redeemed` moves the op
+  const first = (Array.isArray(r.vouchers) && r.vouchers[0] && typeof r.vouchers[0] === "object"
+    ? r.vouchers[0]
+    : {}) as Record<string, unknown>;
   const transactionId = str(r.transactionId) ?? str(r.reversalTransactionId);
-  const ownershipId = str(r.voucherOwnershipId) ?? str(r.ownershipId);
-  const rawStatus = str(r.status);
+  const ownershipId = str(r.voucherOwnershipId) ?? str(r.ownershipId) ?? str(first.voucherOwnershipId);
+  const rawStatus = str(r.status) ?? str(first.status);
   let status: OctapOpStatus | null = isOpStatus(rawStatus) ? rawStatus : null;
   if (!status && (kind === "reverse" || kind === "verify_customer")) status = "CONFIRMED";
   return { transaction_id: transactionId, voucher_ownership_id: ownershipId, status };

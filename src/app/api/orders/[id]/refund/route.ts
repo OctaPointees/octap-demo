@@ -3,6 +3,7 @@ import type { ReverseTransactionResponse } from "@octap/sdk";
 import { customerErrorResponse, requireMember } from "@/lib/octap/customer";
 import { fail, reverseOnce } from "@/lib/orders/reversal";
 import { releaseOrderStock } from "@/lib/orders/service";
+import { returnOrderVouchers } from "@/lib/orders/voucher-return";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -17,6 +18,22 @@ export interface RefundResponse {
   reversal: ReverseTransactionResponse | null;
   /** The reversal that gave back the points spent at checkout, if any were. */
   redemptionReversal: ReverseTransactionResponse | null;
+  /** The order's used vouchers: how many were given back as new ones, and how many OctaP refused. */
+  vouchers: { returned: number; notReturned: number };
+}
+
+async function voucherCounts(orderId: string): Promise<RefundResponse["vouchers"]> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("order_vouchers")
+    .select("return_state")
+    .eq("order_id", orderId)
+    .eq("state", "used");
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as { return_state: string | null }[];
+  return {
+    returned: rows.filter((r) => r.return_state === "returned").length,
+    notReturned: rows.filter((r) => r.return_state === "not_returned").length,
+  };
 }
 
 /**
@@ -27,8 +44,11 @@ export interface RefundResponse {
  * 2. Then gives back the points the customer spent on it at checkout (OCT-389), under
  *    `refund-redeem-<orderId>`. An order paid fully with points has no earn and goes
  *    straight to this step.
- * Both keys come from the order, so a second refund replays the first reversals
- * instead of reversing twice. An unknown outcome is retried with the same key, never a new one.
+ * 3. Then gives back the vouchers used on it, each reissued as a new voucher of the same kind
+ *    (OCT-263, `@/lib/orders/voucher-return`). One OctaP refuses is recorded as not returned and
+ *    the refund goes on; an unknown outcome stops here.
+ * Every key comes from the order or the voucher, so a second refund replays the first calls
+ * instead of repeating them. An unknown outcome is retried with the same key, never a new one.
  */
 export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/refund">) {
   try {
@@ -55,6 +75,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
         alreadyRefunded: true,
         reversal: null,
         redemptionReversal: null,
+        vouchers: await voucherCounts(orderId),
       };
       return Response.json(body);
     }
@@ -108,6 +129,10 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
       redemptionReversal = outcome.response;
     }
 
+    // the vouchers last: an order whose points can't be taken back keeps them used
+    const stopped = await returnOrderVouchers(orderId, memberId);
+    if (stopped) return stopped;
+
     // Guarded: only a paid order moves to refunded, so a concurrent refund cannot flip it twice.
     const { error: updateError } = await db
       .from("orders")
@@ -118,7 +143,14 @@ export async function POST(req: Request, ctx: RouteContext<"/api/orders/[id]/ref
     // The goods come back: their stock returns (once, however often the refund is retried).
     await releaseOrderStock(orderId);
 
-    const body: RefundResponse = { orderId, status: "refunded", alreadyRefunded: false, reversal, redemptionReversal };
+    const body: RefundResponse = {
+      orderId,
+      status: "refunded",
+      alreadyRefunded: false,
+      reversal,
+      redemptionReversal,
+      vouchers: await voucherCounts(orderId),
+    };
     return Response.json(body);
   } catch (error) {
     return customerErrorResponse(error);

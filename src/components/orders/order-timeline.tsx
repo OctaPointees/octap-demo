@@ -1,4 +1,4 @@
-import { CheckCircle2, Circle, Loader2, MinusCircle, XCircle } from "lucide-react";
+import { Check, Loader2, Minus, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
@@ -11,6 +11,8 @@ interface Step {
   label: string;
   state: StepState;
   detail?: ReactNode;
+  /** The detail is points gained: shown in green. */
+  positive?: boolean;
 }
 
 function steps(order: OrderView): Step[] {
@@ -45,7 +47,11 @@ function steps(order: OrderView): Step[] {
       confirmedStep = {
         label: earn.state === "reversed" ? "Points reversed" : "Points confirmed",
         state: "done",
-        detail: earn.points != null ? `${formatPoints(earn.points)} points` : undefined,
+        detail:
+          earn.points != null
+            ? `${earn.state === "reversed" ? "−" : "+"}${formatPoints(earn.points)} points`
+            : undefined,
+        positive: earn.state === "confirmed",
       };
       break;
     case "failed":
@@ -60,12 +66,22 @@ function steps(order: OrderView): Step[] {
   return [{ label: "Order placed", state: "done" }, paidStep, pendingStep, confirmedStep];
 }
 
-const ICONS: Record<StepState, ReactNode> = {
-  done: <CheckCircle2 className="size-5 text-emerald-600" aria-hidden />,
-  current: <Loader2 className="size-5 animate-spin text-amber-600" aria-hidden />,
-  failed: <XCircle className="size-5 text-destructive" aria-hidden />,
-  skipped: <MinusCircle className="size-5 text-muted-foreground" aria-hidden />,
-  todo: <Circle className="size-5 text-muted-foreground/50" aria-hidden />,
+/** Each step's round marker. */
+const MARKER: Record<StepState, { className: string; icon: ReactNode }> = {
+  done: {
+    className: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
+    icon: <Check className="size-4" aria-hidden />,
+  },
+  current: {
+    className: "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
+    icon: <Loader2 className="size-4 animate-spin" aria-hidden />,
+  },
+  failed: { className: "bg-destructive/10 text-destructive", icon: <X className="size-4" aria-hidden /> },
+  skipped: { className: "bg-muted text-muted-foreground", icon: <Minus className="size-4" aria-hidden /> },
+  todo: {
+    className: "bg-muted text-muted-foreground/50",
+    icon: <span className="size-1.5 rounded-full bg-current" aria-hidden />,
+  },
 };
 
 const STATE_LABEL: Record<StepState, string> = {
@@ -81,23 +97,46 @@ export function OrderTimeline({ order }: { order: OrderView }) {
   return (
     <ol className="flex flex-col">
       {steps(order).map((step, index, all) => (
-        <li key={step.label} className="relative flex gap-3 pb-5 last:pb-0">
+        <li key={step.label} className="relative flex gap-4 pb-6 last:pb-0">
           {index < all.length - 1 && (
             <span
               aria-hidden
               className={cn(
-                "absolute top-6 left-2.5 h-[calc(100%-1.5rem)] w-px -translate-x-1/2",
+                "absolute top-9 left-4 h-[calc(100%-2.75rem)] w-px -translate-x-1/2",
                 step.state === "done" ? "bg-emerald-600/40" : "bg-border",
               )}
             />
           )}
-          <span className="relative z-10 bg-card">{ICONS[step.state]}</span>
-          <div className="flex flex-col">
-            <span className={cn("text-sm font-medium", step.state === "todo" && "text-muted-foreground")}>
+          <span
+            className={cn(
+              "relative z-10 flex size-8 shrink-0 items-center justify-center rounded-full",
+              MARKER[step.state].className,
+            )}
+          >
+            {MARKER[step.state].icon}
+          </span>
+          <div className="flex min-h-8 flex-col justify-center">
+            <span
+              className={cn(
+                "text-base",
+                step.state === "todo" || step.state === "skipped"
+                  ? "text-muted-foreground"
+                  : "font-semibold",
+              )}
+            >
               {step.label}
               <span className="sr-only">: {STATE_LABEL[step.state]}</span>
             </span>
-            {step.detail && <span className="text-xs text-muted-foreground">{step.detail}</span>}
+            {step.detail && (
+              <span
+                className={cn(
+                  "text-sm",
+                  step.positive ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground",
+                )}
+              >
+                {step.detail}
+              </span>
+            )}
           </div>
         </li>
       ))}

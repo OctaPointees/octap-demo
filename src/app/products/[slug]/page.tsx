@@ -8,7 +8,6 @@ import { ConfigNotice } from "@/components/config-notice";
 import { VariantPicker } from "@/components/product/variant-picker";
 import { categoryLabel, filtersHref } from "@/lib/catalog";
 import { missingServerEnv } from "@/lib/env";
-import { formatVnd } from "@/lib/money";
 import { getProductBySlug } from "@/lib/products";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 
@@ -48,12 +47,9 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
           />
         </div>
         <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-2">
-            <h1 className="font-heading text-3xl font-extrabold tracking-tight">{product.name}</h1>
-            <p className="text-2xl font-bold tabular-nums">{formatVnd(product.priceMinor)}</p>
-          </div>
-          <p className="text-muted-foreground">{product.description}</p>
+          <h1 className="text-2xl font-medium tracking-tight">{product.name}</h1>
           <VariantPicker product={product} />
+          <p className="border-t pt-5 text-muted-foreground">{product.description}</p>
           <p className="text-sm text-muted-foreground">
             Every paid order earns OctaP points on the goods total. Shipping is a flat fee and earns no points.
           </p>

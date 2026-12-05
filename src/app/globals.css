@@ -131,3 +131,31 @@
     @apply font-sans;
   }
 }
+
+/*
+ * A ticket stub, used for the member's vouchers: scalloped short edges, a half-circle notch at
+ * the top and bottom where it tears, and a 1px outline that follows the cut-outs.
+ * The tear sits --ticket-stub from the right edge.
+ */
+@layer components {
+  .ticket {
+    --ticket-stub: 11rem;
+    --ticket-notch: 9px;
+    --ticket-scallop: 3.5px;
+    --ticket-scallop-step: 11px;
+    --ticket-tear: calc(100% - var(--ticket-stub));
+    mask:
+      radial-gradient(circle at var(--ticket-tear) 0, #0000 var(--ticket-notch), #000 calc(var(--ticket-notch) + 0.5px)),
+      radial-gradient(circle at var(--ticket-tear) 100%, #0000 var(--ticket-notch), #000 calc(var(--ticket-notch) + 0.5px)),
+      radial-gradient(circle at 0 50%, #0000 var(--ticket-scallop), #000 calc(var(--ticket-scallop) + 0.5px)) 0 0 /
+        100% var(--ticket-scallop-step) round,
+      radial-gradient(circle at 100% 50%, #0000 var(--ticket-scallop), #000 calc(var(--ticket-scallop) + 0.5px)) 0 0 /
+        100% var(--ticket-scallop-step) round;
+    mask-composite: intersect;
+  }
+  /* on the ticket's wrapper: the mask would clip a border, so the outline is drawn around the shape */
+  .ticket-outline {
+    filter: drop-shadow(1px 0 0 var(--border)) drop-shadow(-1px 0 0 var(--border)) drop-shadow(0 1px 0 var(--border))
+      drop-shadow(0 -1px 0 var(--border));
+  }
+}

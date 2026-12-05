@@ -26,7 +26,7 @@ export function CartButton() {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label={`Cart, ${count} items`}>
+        <Button variant="outline" size="sm" className="h-8 rounded-full px-3 text-sm" aria-label={`Cart, ${count} items`}>
           <ShoppingBag aria-hidden />
           <span className="tabular-nums">{count}</span>
         </Button>

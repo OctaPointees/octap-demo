@@ -14,14 +14,25 @@ export default function RewardsPage() {
     <div className="flex flex-col gap-8">
       <SessionExpiredNotice />
       <section className="flex flex-col gap-2">
-        <p className="text-xs font-medium tracking-widest text-muted-foreground uppercase">Rewards</p>
-        <h1 className="font-heading text-3xl font-semibold tracking-tight">Trade your points for vouchers.</h1>
+        <p className="text-xs font-medium tracking-widest text-muted-foreground uppercase">
+          Rewards
+        </p>
+        <h1 className="font-heading text-3xl font-semibold tracking-tight">
+          Trade your points for vouchers.
+        </h1>
         <p className="max-w-xl text-muted-foreground">
-          Points leave your balance only when you sign the claim on your own device, and each voucher works once.
+          Points leave your balance only when you sign the claim on your own
+          device, and each voucher works once.
         </p>
       </section>
 
-      {missing.length > 0 ? <ConfigNotice missing={missing} /> : <RewardsCatalog />}
+      {missing.length > 0 ? (
+        <ConfigNotice missing={missing} />
+      ) : (
+        <RewardsCatalog />
+      )}
+
+      <div className="h-4"></div>
 
       <MyVouchers />
     </div>

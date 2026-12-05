@@ -11,15 +11,19 @@ interface AddToCartButtonProps {
   item: Omit<CartLine, "qty"> | null;
   /** The variant's stock: the cart never holds more than this. */
   stock: number;
+  /** How many to add in one press. */
+  qty?: number;
+  /** Called after the item is added. */
+  onAdded?: () => void;
   className?: string;
 }
 
-export function AddToCartButton({ item, stock, className }: AddToCartButtonProps) {
+export function AddToCartButton({ item, stock, qty = 1, onAdded, className }: AddToCartButtonProps) {
   const { lines } = useCart();
   const [added, setAdded] = useState(false);
   const inCart = item ? (lines.find((line) => line.variantId === item.variantId)?.qty ?? 0) : 0;
   const limit = Math.min(stock, MAX_QTY_PER_PRODUCT);
-  const full = !!item && inCart >= limit;
+  const full = !!item && inCart + qty > limit;
 
   useEffect(() => {
     if (!added) return;
@@ -32,7 +36,9 @@ export function AddToCartButton({ item, stock, className }: AddToCartButtonProps
     : stock === 0
       ? "Sold out"
       : full
-        ? `Only ${limit} available`
+        ? inCart >= limit
+          ? "Limit reached"
+          : `Only ${limit - inCart} more available`
         : added
           ? "Added"
           : "Add to cart";
@@ -45,8 +51,9 @@ export function AddToCartButton({ item, stock, className }: AddToCartButtonProps
       disabled={!item || stock === 0 || full}
       onClick={() => {
         if (!item) return;
-        addToCart(item);
+        addToCart(item, qty);
         setAdded(true);
+        onAdded?.();
       }}
       aria-label={item ? `Add ${item.name}, ${item.size}, ${item.color} to cart` : undefined}
     >

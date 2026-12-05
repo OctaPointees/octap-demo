@@ -1,19 +1,27 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
 
 import { AuthProvider } from "@/components/auth/auth-provider";
-import { MemberProvider } from "@/components/auth/member-provider";
+import { MemberQueryBridge } from "@/components/auth/member-provider";
+import { makeQueryClient } from "@/lib/query-client";
 
 /**
  * Client-side providers for the whole app.
+ * - QueryClientProvider: TanStack Query, which reads and caches the store's `/api/*` data.
  * - AuthProvider: OctaP sign-in state (`useAuth`), and it registers the api() token getter.
- * - MemberProvider: the signed-in customer's balance and history (`useMember`).
+ * - MemberQueryBridge: ends the session on a 401 and clears a customer's data when they sign out.
  */
 export function Providers({ children }: { children: ReactNode }) {
+  // made once per tab, never during server rendering of another request
+  const [queryClient] = useState(makeQueryClient);
   return (
-    <AuthProvider>
-      <MemberProvider>{children}</MemberProvider>
-    </AuthProvider>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <MemberQueryBridge />
+        {children}
+      </AuthProvider>
+    </QueryClientProvider>
   );
 }

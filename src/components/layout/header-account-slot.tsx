@@ -16,7 +16,7 @@ export function HeaderAccountSlot() {
   const { status, signOut, sessionExpired } = useAuth();
 
   if (status === "unconfigured") return null;
-  if (status === "loading") return <Skeleton className="h-8 w-28" />;
+  if (status === "loading") return <Skeleton className="h-8 w-28 rounded-full" />;
   if (status === "signed-out") {
     return (
       <div className="flex items-center gap-2">
@@ -32,13 +32,13 @@ export function HeaderAccountSlot() {
 
   return (
     <div className="flex items-center gap-1">
-      <Button asChild variant="ghost" size="sm">
+      <Button asChild variant="outline" size="sm" className="h-8 rounded-full px-3 text-sm">
         <Link href="/account">
           <UserRound aria-hidden />
           Account
         </Link>
       </Button>
-      <Button variant="ghost" size="icon-sm" onClick={() => void signOut()} aria-label="Sign out" title="Sign out">
+      <Button variant="ghost" size="icon-sm" className="size-8 rounded-full" onClick={() => void signOut()} aria-label="Sign out" title="Sign out">
         <LogOut aria-hidden />
       </Button>
     </div>

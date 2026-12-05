@@ -47,6 +47,7 @@ const METHODS: Record<OctapOpKind, string> = {
   reverse: "reverseTransaction",
   voucher_claim: "claimVoucher",
   voucher_use: "prepareVoucherUse / finalizeVoucherUse",
+  voucher_reissue: "reissueVoucher",
   verify_customer: "verifyCustomer",
 };
 

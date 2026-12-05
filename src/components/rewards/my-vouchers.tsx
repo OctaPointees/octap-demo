@@ -1,24 +1,25 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
+import { Check, Copy, RefreshCw, Ticket } from "lucide-react";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { useMyVouchers } from "@/components/rewards/rewards-client";
-import { Badge } from "@/components/ui/badge";
+import { StatusPill, type PillTone } from "@/components/rewards/status-pill";
+import { VoucherTicket } from "@/components/rewards/voucher-ticket";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { describeDiscount, type MemberVoucher, type OwnershipStatus } from "@/lib/rewards/types";
+import { type MemberVoucher, type OwnershipStatus } from "@/lib/rewards/types";
 
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-const STATUS: Record<OwnershipStatus, { label: string; variant: "secondary" | "outline" | "destructive" }> = {
-  AVAILABLE: { label: "Ready to use", variant: "secondary" },
-  RESERVED: { label: "Confirming", variant: "outline" },
-  REDEEMED: { label: "Used", variant: "outline" },
-  EXPIRED: { label: "Expired", variant: "destructive" },
-  CANCELLED: { label: "Cancelled", variant: "outline" },
+const STATUS: Record<OwnershipStatus, { label: string; tone: PillTone }> = {
+  AVAILABLE: { label: "Ready to use", tone: "positive" },
+  RESERVED: { label: "Confirming", tone: "neutral" },
+  REDEEMED: { label: "Used", tone: "neutral" },
+  EXPIRED: { label: "Expired", tone: "negative" },
+  CANCELLED: { label: "Cancelled", tone: "neutral" },
 };
 
 function detail(v: MemberVoucher): string {
@@ -29,6 +30,29 @@ function detail(v: MemberVoucher): string {
   return `Claimed ${date.format(new Date(v.claimedAt))}`;
 }
 
+/** Copies a voucher's code, and says so for a moment. */
+function CopyCode({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => void navigator.clipboard.writeText(code).then(() => setCopied(true))}
+      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+      aria-label={`Copy code ${code}`}
+    >
+      {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
 /** The signed-in member's vouchers, with a Use button on each one that is ready. */
 export function MyVouchers() {
   const { status } = useAuth();
@@ -37,59 +61,69 @@ export function MyVouchers() {
   if (status !== "signed-in") return null;
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
+    <section className="flex flex-col" aria-labelledby="my-vouchers-title">
+      <header className="flex items-center justify-between gap-4 pb-3">
         <div>
-          <CardTitle>My vouchers</CardTitle>
-          <CardDescription>Vouchers you bought with points</CardDescription>
+          <h2 id="my-vouchers-title" className="font-heading text-lg font-semibold">
+            My vouchers
+          </h2>
+          <p className="text-xs text-muted-foreground">Vouchers you bought with points</p>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => void reload()} disabled={loading}>
+        <Button variant="outline" size="sm" onClick={() => void reload()} disabled={loading}>
           <RefreshCw className={loading ? "animate-spin" : undefined} aria-hidden />
           Refresh
         </Button>
-      </CardHeader>
-      <CardContent>
-        {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
-        {!vouchers ? (
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-14" />
-            <Skeleton className="h-14" />
-          </div>
-        ) : vouchers.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No vouchers yet.{" "}
-            <Link href="/rewards" className="underline underline-offset-4">
-              Browse rewards
-            </Link>
-          </p>
-        ) : (
-          <ul className="divide-y">
-            {vouchers.map((v) => {
-              const discount = describeDiscount(v.discountType, v.discountValue);
-              return (
-                <li key={v.ownershipId} className="flex items-center gap-3 py-3 text-sm">
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="font-medium">
-                      {v.title}
-                      {discount && <span className="font-normal text-muted-foreground"> · {discount}</span>}
-                    </span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      <code className="font-mono">{v.serialCode}</code> · {detail(v)}
-                    </span>
-                  </div>
-                  <Badge variant={STATUS[v.status].variant}>{STATUS[v.status].label}</Badge>
+      </header>
+
+      {error && <p className="pb-3 text-sm text-destructive">{error}</p>}
+      {!vouchers ? (
+        <div className="flex flex-col gap-2 border-t pt-4">
+          <Skeleton className="h-14" />
+          <Skeleton className="h-14" />
+        </div>
+      ) : vouchers.length === 0 ? (
+        <p className="border-t py-6 text-sm text-muted-foreground">
+          No vouchers yet.{" "}
+          <Link href="/rewards" className="underline underline-offset-4">
+            Browse rewards
+          </Link>
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-3 border-t pt-4">
+          {vouchers.map((v) => (
+            <VoucherTicket
+              key={v.ownershipId}
+              stub={
+                <>
+                  <StatusPill tone={STATUS[v.status].tone}>{STATUS[v.status].label}</StatusPill>
                   {v.status === "AVAILABLE" && (
                     // used on an order at checkout, where its discount is applied
                     <Button size="sm" variant="outline" asChild>
                       <Link href="/">Use at checkout</Link>
                     </Button>
                   )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+                </>
+              }
+            >
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                <Ticket className="size-4" aria-hidden />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <p className="text-sm">
+                  <span className="font-semibold">{v.title}</span>{" "}
+                  <span className="text-xs text-muted-foreground">{detail(v)}</span>
+                </p>
+                <div className="flex items-center gap-3">
+                  <code className="truncate rounded-md border bg-muted px-2 py-0.5 font-mono text-xs font-medium">
+                    {v.serialCode}
+                  </code>
+                  <CopyCode code={v.serialCode} />
+                </div>
+              </div>
+            </VoucherTicket>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

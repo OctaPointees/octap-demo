@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import type { RefundResponse } from "@/app/api/orders/[id]/refund/route";
 import { useAuth } from "@/components/auth/auth-provider";
-import { useMember } from "@/components/auth/member-provider";
+import { useRefreshMember } from "@/components/auth/member-provider";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
 
@@ -25,22 +25,24 @@ interface RefundButtonProps {
 export function RefundButton({ orderId, status, onRefunded }: RefundButtonProps) {
   const router = useRouter();
   const { expireSession } = useAuth();
-  const { refresh } = useMember();
+  const refresh = useRefreshMember();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
 
   if (status !== "paid") return null;
 
   async function refund() {
-    if (!window.confirm("Refund this order? The points it earned will be taken back.")) return;
+    if (
+      !window.confirm(
+        "Refund this order? The points it earned will be taken back, and any vouchers used on it given back as new ones.",
+      )
+    )
+      return;
     setPending(true);
     setMessage(null);
     try {
       const result = await api.post<RefundResponse>(`/api/orders/${orderId}/refund`);
-      setMessage({
-        tone: "info",
-        text: result.alreadyRefunded ? "This order was already refunded." : "Order refunded. Points were taken back.",
-      });
+      setMessage({ tone: "info", text: refundMessage(result) });
       void refresh();
       if (onRefunded) onRefunded(result);
       else router.refresh();
@@ -56,8 +58,8 @@ export function RefundButton({ orderId, status, onRefunded }: RefundButtonProps)
   }
 
   return (
-    <div className="flex flex-col items-start gap-2">
-      <Button variant="outline" onClick={() => void refund()} disabled={pending}>
+    <div className="flex flex-col items-end gap-2">
+      <Button variant="outline" size="lg" className="h-10 rounded-lg" onClick={() => void refund()} disabled={pending}>
         {pending ? <Loader2 className="animate-spin" aria-hidden /> : <Undo2 aria-hidden />}
         Refund order
       </Button>
@@ -68,4 +70,15 @@ export function RefundButton({ orderId, status, onRefunded }: RefundButtonProps)
       )}
     </div>
   );
+}
+
+/** What the refund did, for the line under the button. */
+function refundMessage(result: RefundResponse): string {
+  if (result.alreadyRefunded) return "This order was already refunded.";
+  const { returned, notReturned } = result.vouchers;
+  const plural = (n: number) => (n === 1 ? "voucher" : "vouchers");
+  const parts = ["Order refunded. Points were taken back."];
+  if (returned > 0) parts.push(`${returned} ${plural(returned)} given back as new ones.`);
+  if (notReturned > 0) parts.push(`${notReturned} ${plural(notReturned)} couldn't be given back.`);
+  return parts.join(" ");
 }
