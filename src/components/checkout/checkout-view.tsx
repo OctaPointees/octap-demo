@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, ApiError } from "@/lib/api";
 import { formatVnd } from "@/lib/money";
+import { queryKeys } from "@/lib/query-client";
 import type { CreateOrderBody, OrderView, ShippingDetails } from "@/lib/orders/types";
 import { checkShipping, SHIPPING_FEE_MINOR, type ShippingField } from "@/lib/shipping";
 
@@ -33,7 +35,8 @@ const FIELDS: { field: ShippingField; label: string; autoComplete: string; type?
  */
 export function CheckoutView() {
   const { lines, count, subtotalMinor } = useCart();
-  const { status, expireSession } = useAuth();
+  const { status, user, expireSession } = useAuth();
+  const queryClient = useQueryClient();
   const router = useRouter();
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +61,8 @@ export function CheckoutView() {
         shipping: checked.details,
       };
       const order = await api.post<OrderView>("/api/orders", body);
+      // the cached order list doesn't have it yet: without this, Orders shows the old list for a while
+      if (user) void queryClient.invalidateQueries({ queryKey: queryKeys.orders(user.memberId), exact: true });
       clearCart();
       router.push(`/orders/${order.id}`);
     } catch (e) {
