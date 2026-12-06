@@ -15,8 +15,16 @@ describe("effectOf", () => {
   });
 
   it("only stores the events no store screen shows", () => {
-    for (const type of ["membership.level.changed", "membership.settings.changed", "member.created", "voucher.member_expiring"]) {
+    for (const type of ["membership.settings.changed", "member.created", "voucher.member_expiring"]) {
       expect(effectOf(type, { organizationEndUserId: "m-1" })).toEqual({ memberId: null, matches: [] });
     }
+  });
+
+  it("keeps a level change with its customer, with no op to move", () => {
+    // the Inspector lists it, and the level-up email goes to that customer
+    expect(effectOf("membership.level.changed", { organizationEndUserId: "m-1" })).toEqual({
+      memberId: "m-1",
+      matches: [],
+    });
   });
 });

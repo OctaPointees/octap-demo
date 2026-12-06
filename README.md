@@ -68,6 +68,7 @@ src/components/layout/*-slot.tsx    layout slots: header balance, header account
 - `orders`, `order_items`: money in VND minor units (`*_minor`, đồng). Each order belongs to an OctaP `member_id`, keeps the chosen variants, the recipient, the shipping fee (`shipping_minor`) and any voucher (`voucher_*`). `total_paid_minor` is the goods after discounts (what points are earned on); `charge_minor` adds shipping (what the customer pays).
 - `octap_ops`: one row per OctaP write, with the request, response, error, and the match keys (`transaction_id`, `voucher_ownership_id`, `status`) that webhooks use to find their op.
 - `octap_webhook_events`: verified webhook events, holding the event data only (no headers, no signature).
+- `customer_emails`: emails the store sent a customer because of a webhook (today: level-up), one per event, with what was sent and whether it went out.
 
 Schema changes go through the POC coordinator first, so parallel PRs don't conflict on the migrations. OCT-399 adds `0002_storefront.sql` and `0003_stock_holds.sql`. After pulling one, run `npx supabase db reset`.
 
@@ -109,6 +110,16 @@ A voucher the customer holds can take money off a pending order: amount off (at 
 
 In the VNPay merchant portal, set the IPN URL to `<public origin>/api/payments/vnpay/ipn`. Locally that needs a tunnel; on Cloudflare Workers the URL is already public.
 
+### Level-up email
+
+When a customer moves up a membership level, OctaP sends `membership.level.changed` with `direction: "UP"`. The webhook route then:
+
+1. claims the event in `customer_emails` (unique `event_id`), so a retried or replayed delivery never sends twice;
+2. reads the customer's name and email from OctaP with the API key (`GET /v1/members/:id`, `getMemberProfile` in `@octap/sdk`). OctaP's customer token carries no email, so the store asks OctaP for it;
+3. sends "You're now Gold at Thread & Co." from the store's Gmail account over SMTP (`smtp.gmail.com:465`, signed in with an app password), or, without `GMAIL_USER`/`GMAIL_APP_PASSWORD`, only logs it.
+
+The outcome (`sent`, `logged`, `skipped` when there is no email, `failed`) is recorded and listed in the Inspector under "Emails from the store". An email failure never fails the webhook. Moves down and removed levels send nothing.
+
 ## Demo
 
 The 10-minute demo script (WF-02 and the customer side of WF-03, with what the SDK Inspector shows at each step) is in [`docs/demo-script.md`](docs/demo-script.md).
@@ -126,7 +137,7 @@ This is a POC. A real store would close these gaps first:
 - **Payment runs in the VNPay sandbox only.**
   - No real money moves. The mock provider (`PAYMENT_PROVIDER=mock`) is kept as a fallback.
   - A refund reverses the order's points in OctaP. It does not refund the money through VNPay.
-- **Secrets stay on the server.** `SUPABASE_SERVICE_ROLE_KEY`, `OCTAP_API_KEY`, `OCTAP_WEBHOOK_SECRET` and the VNPay hash secret are read only in `src/lib/env.ts`. No `NEXT_PUBLIC_` variable holds a secret.
+- **Secrets stay on the server.** `SUPABASE_SERVICE_ROLE_KEY`, `OCTAP_API_KEY`, `OCTAP_WEBHOOK_SECRET`, `GMAIL_APP_PASSWORD` and the VNPay hash secret are read only in `src/lib/env.ts`. No `NEXT_PUBLIC_` variable holds a secret.
 - **A voucher is spent when Pay starts.** It is used on Sui before the customer reaches VNPay. If they then abandon the payment, the voucher stays on that order (paying it later still gets the discount) but can't move to another one. A voucher on a refunded order stays used.
 - **Shipping is one flat fee** with no address check, carrier or delivery tracking.
 - **Stock is held from Pay, not from the cart.** A cart or an unpaid order reserves nothing. Holds nobody pays are released only when the store next reads or takes stock (no background job), after 15 minutes, or 30 minutes at VNPay. A VNPay payment confirmed after those 30 minutes finds its order `payment_failed`: the store keeps VNPay's reference on the order and logs an error, and the money is refunded by hand in the merchant portal (VNPay's own window is 15 minutes, so this should be rare).
@@ -161,6 +172,9 @@ The OctaP and VNPay side of this list is OCT-392, which the Owner and System Adm
 | `VNPAY_URL` | the sandbox payment URL (`https://sandbox.vnpayment.vn/paymentv2/vpcpay.html`) |
 | `VNPAY_RETURN_URL` | `https://<store-url>/payments/vnpay/return` |
 | `OCTAP_CAMPAIGN_ID` | optional: a live campaign that boosts earns |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | optional: the Gmail address level-up emails come from, and an [app password](https://myaccount.google.com/apppasswords) for it (needs 2-Step Verification on that account). Without them the store only logs each email and shows it in the Inspector. Gmail allows about 500 emails a day. |
+| `EMAIL_FROM` | optional: the From header, e.g. `"Thread & Co." <shop@gmail.com>` (default: `"Thread & Co." <GMAIL_USER>`). Gmail sends only as its own address. |
+| `STORE_URL` | optional: `https://<store-url>`, for the link in emails |
 
 On testnet, the organization also needs everything else in OCT-392's checklist:
 - `https://<store-url>` in its sign-in origins (`PUT /v1/console/organizations/:id/sign-in-origins` as Owner or BD, until the console screen exists). Without it, Core refuses the sign-in popup with 403;
