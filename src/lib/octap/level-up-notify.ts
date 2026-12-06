@@ -17,6 +17,10 @@ import { getSupabaseAdmin } from "@/lib/supabase/server";
  *    records the outcome.
  *
  * Never throws: a failed email is recorded as `failed` and must not make OctaP retry the webhook.
+ *
+ * At most once, on purpose: the claim comes before the send. If the Worker stops between the two,
+ * the row stays `sending` and is never retried, so a customer may miss an email but never gets two.
+ * A `sending` row in the Inspector that never moves is that case.
  */
 export async function notifyLevelUp(eventId: string, type: string, data: unknown): Promise<void> {
   const change = levelUpOf(type, data);

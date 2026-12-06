@@ -1,5 +1,6 @@
 import { WEBHOOK_SIGNATURE_HEADER } from "@octap/contracts";
 import { constructWebhookEvent, type WebhookEvent } from "@octap/sdk";
+import { after } from "next/server";
 
 import { getOctapWebhookSecret, NotConfiguredError } from "@/lib/env";
 import { notifyLevelUp } from "@/lib/octap/level-up-notify";
@@ -20,7 +21,8 @@ export const dynamic = "force-dynamic";
  *    repeat answers 200 and changes nothing.
  * 3. Moves the matching `octap_ops` rows forward. No match yet still answers 200: the
  *    activity route applies the event once the op has its keys.
- * 4. `membership.level.changed` going up: emails the customer (`notifyLevelUp`), once per event.
+ * 4. `membership.level.changed` going up: emails the customer (`notifyLevelUp`), at most once per
+ *    event, after the response is sent.
  *
  * A database failure answers 500 so OctaP retries the delivery.
  */
@@ -62,8 +64,9 @@ export async function POST(req: Request) {
     }
 
     const opId = effect.matches.length > 0 ? await applyEvent(event.id, effect) : null;
-    // a customer who moved up a level gets an email; never fails the delivery
-    await notifyLevelUp(event.id, event.type, event.data);
+    // A customer who moved up a level gets an email. It goes out after the 200 (the Worker's
+    // waitUntil), so a slow Gmail never makes OctaP time out and retry. It never throws.
+    after(() => notifyLevelUp(event.id, event.type, event.data));
     return Response.json({ received: true, matched: opId !== null });
   } catch (error) {
     if (error instanceof NotConfiguredError) {
