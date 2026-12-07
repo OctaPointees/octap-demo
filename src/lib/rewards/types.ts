@@ -19,6 +19,8 @@ export interface CatalogVoucher {
   perMemberLimit: number | null;
   /** `null` is unlimited supply. */
   remaining: number | null;
+  /** When claims open; `null` when they already could from the start. OctaP refuses a claim before it. */
+  startsAt: string | null;
   expiresAt: string | null;
   validForDays: number | null;
 }
@@ -67,6 +69,7 @@ export type RewardsErrorCode =
   | "limit_reached"
   | "insufficient_points"
   | "voucher_unavailable"
+  | "voucher_not_started"
   | "already_used"
   | "voucher_expired"
   | "voucher_cancelled"
@@ -90,4 +93,23 @@ export function describeDiscount(type: string | null, value: string | null): str
     return Number.isSafeInteger(amount) ? `${formatVnd(amount)} off` : `${value} off`;
   }
   return null;
+}
+
+/** Whether claims for `voucher` have opened: no start date, or one at or before `now`. */
+export function hasStarted(voucher: Pick<CatalogVoucher, "startsAt">, now: number = Date.now()): boolean {
+  if (!voucher.startsAt) return true;
+  const startsAt = Date.parse(voucher.startsAt);
+  return !Number.isFinite(startsAt) || startsAt <= now;
+}
+
+/**
+ * The catalog in the order the shopper sees it: vouchers open now first, cheapest first; then the
+ * scheduled ones, the soonest to open first.
+ */
+export function orderCatalog(vouchers: readonly CatalogVoucher[], now: number = Date.now()): CatalogVoucher[] {
+  const open = vouchers.filter((v) => hasStarted(v, now)).sort((a, b) => a.pointsCost - b.pointsCost);
+  const scheduled = vouchers
+    .filter((v) => !hasStarted(v, now))
+    .sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!));
+  return [...open, ...scheduled];
 }

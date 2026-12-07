@@ -165,6 +165,7 @@ export function toCatalogVoucher(v: VoucherDto): CatalogVoucher {
     discountValue: v.discountValue ?? null,
     perMemberLimit: v.perMemberLimit,
     remaining: typeof v.totalSupply === "number" ? Math.max(0, v.totalSupply - v.claimedCount) : null,
+    startsAt: v.startsAt ?? null,
     expiresAt: v.expiresAt ?? null,
     validForDays: v.validForDays,
   };
@@ -231,7 +232,13 @@ const RULES: { match: RegExp; status: number; code: RewardsErrorCode; message: (
     message: () => "All of these vouchers have been claimed.",
   },
   {
-    match: /not active|has not started|expires too soon|not published|no on-chain record/i,
+    match: /has not started/i,
+    status: 422,
+    code: "voucher_not_started",
+    message: () => "This voucher hasn't started yet. Come back once it opens.",
+  },
+  {
+    match: /not active|expires too soon|not published|no on-chain record/i,
     status: 422,
     code: "voucher_unavailable",
     message: () => "This voucher can't be claimed or used right now.",

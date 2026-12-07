@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CheckCircle2, Loader2, TicketPercent } from "lucide-react";
+import { CalendarClock, Check, CheckCircle2, Loader2, TicketPercent } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -18,9 +18,29 @@ import {
 } from "@/components/ui/card";
 import { cn } from "cn";
 import { formatPoints } from "@/lib/points";
-import { describeDiscount, type CatalogVoucher } from "@/lib/rewards/types";
+import { describeDiscount, hasStarted, type CatalogVoucher } from "@/lib/rewards/types";
 
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
+const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
+
+/** The longest a browser timer can wait (about 24.8 days); a later start is checked on the next visit. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * Whether claims for the voucher are open, turning true by itself at `startsAt` while the page
+ * stays open, so a scheduled card becomes claimable without a reload.
+ */
+function useHasStarted(voucher: CatalogVoucher): boolean {
+  const [started, setStarted] = useState(() => hasStarted(voucher));
+  useEffect(() => {
+    if (!voucher.startsAt) return;
+    const wait = Date.parse(voucher.startsAt) - Date.now();
+    if (!Number.isFinite(wait) || wait > MAX_TIMER_MS) return;
+    const timer = window.setTimeout(() => setStarted(true), Math.max(0, wait));
+    return () => window.clearTimeout(timer);
+  }, [voucher.startsAt]);
+  return started;
+}
 
 const STEP_LABEL: Partial<Record<ClaimStep["kind"], string>> = {
   reserving: "Reserving…",
@@ -55,6 +75,9 @@ export function VoucherCard({
   const { status } = useAuth();
   const { step, busy, claim } = useClaim(voucher.id);
   const [redeemed, setRedeemed] = useState(false);
+  const started = useHasStarted(voucher);
+  /** When claims open, for a scheduled voucher. */
+  const opens = !started && voucher.startsAt ? dateTime.format(new Date(voucher.startsAt)) : null;
 
   useEffect(() => {
     if (!redeemed) return;
@@ -78,12 +101,19 @@ export function VoucherCard({
   return (
     <Card
       data-voucher-id={voucher.id}
-      className="overflow-hidden rounded-[1rem]"
+      data-scheduled={opens ? "" : undefined}
+      // a scheduled voucher reads as not yet open: dashed edge, muted icon
+      className={cn("overflow-hidden rounded-[1rem]", opens && "border-dashed")}
     >
       <CardHeader>
         <div className="flex items-start justify-between gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <TicketPercent className="size-5" aria-hidden />
+          <div
+            className={cn(
+              "flex size-10 shrink-0 items-center justify-center rounded-lg",
+              opens ? "bg-muted text-muted-foreground" : "bg-primary/10 text-primary",
+            )}
+          >
+            {opens ? <CalendarClock className="size-5" aria-hidden /> : <TicketPercent className="size-5" aria-hidden />}
           </div>
           <span className="text-right">
             <span className="block font-heading text-2xl font-semibold tabular-nums">
@@ -94,6 +124,11 @@ export function VoucherCard({
             </span>
           </span>
         </div>
+        {opens && (
+          <Badge variant="secondary" className="mt-2 w-fit gap-1">
+            <CalendarClock aria-hidden /> Starts {opens}
+          </Badge>
+        )}
         <CardTitle className="mt-2">{voucher.title}</CardTitle>
         {discount && (
           <p className="text-sm font-medium text-primary">{discount}</p>
@@ -119,7 +154,13 @@ export function VoucherCard({
       </CardContent>
 
       <CardFooter className="flex flex-col items-stretch bg-transparent p-0">
-        {status === "signed-in" ? (
+        {opens ? (
+          // OctaP refuses a claim before the start, signed in or not: nothing to press yet
+          <Button variant="secondary" disabled className={cn(FOOTER_BUTTON, "disabled:opacity-100")}>
+            <CalendarClock aria-hidden />
+            Opens {opens}
+          </Button>
+        ) : status === "signed-in" ? (
           // Kept clickable at the limit on purpose: the store shows Core's refusal and why.
           <Button
             onClick={() => void onClaim()}
