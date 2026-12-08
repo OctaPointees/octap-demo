@@ -39,7 +39,7 @@ This script covers **WF-02** (earn points, redeem points at checkout) and the **
 ## 1. Sign in (0:00–0:45)
 
 **Click:**
-1. Click **SDK Inspector** at the bottom right. Leave the drawer open; the store stays clickable beside it.
+1. Open the store with `?inspector=1` once (it stays on for the browser session), then click **SDK Inspector** at the bottom right. Leave the drawer open; the store stays clickable beside it.
 2. Click **Sign in** in the header. OctaP's sign-in page opens in a popup; choose the demo account.
 
 **The store shows:**

@@ -15,28 +15,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "cn";
+import { direction, historyLabel, signedPoints } from "@/lib/history";
 import { formatPoints } from "@/lib/points";
 
 const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
-
-const TYPE_LABEL: Record<LoyaltyTransactionDto["transactionType"], string> = {
-  EARN: "Earned",
-  REDEEM: "Redeemed",
-  REVERSAL: "Reversed",
-  TRANSFER: "Transfer",
-  EXPIRY: "Expired",
-  ADJUSTMENT: "Adjustment",
-};
-
-function isOutgoing(tx: LoyaltyTransactionDto): boolean {
-  return tx.transactionType === "REDEEM" || tx.transactionType === "EXPIRY";
-}
-
-function signedPoints(tx: LoyaltyTransactionDto): string {
-  const amount = tx.pointsAmount ?? tx.estimatedPoints;
-  if (amount === null || amount === undefined) return "—";
-  return `${isOutgoing(tx) ? "−" : "+"}${formatPoints(Math.abs(amount))}`;
-}
 
 function statusTone(status: LoyaltyTransactionDto["status"]): PillTone {
   return status === "FAILED" ? "negative" : "neutral";
@@ -180,25 +162,27 @@ export function AccountView() {
           ) : (
             <ul className="divide-y">
               {me.transactions.map((tx) => {
-                const outgoing = isOutgoing(tx);
+                const way = direction(tx);
                 return (
                   <li key={tx.id} className="flex items-center gap-4 px-5 py-4">
                     <span
                       className={cn(
                         "flex size-8 shrink-0 items-center justify-center rounded-full",
-                        outgoing
-                          ? "bg-muted text-muted-foreground"
-                          : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
+                        way === "in"
+                          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                          : "bg-muted text-muted-foreground",
                       )}
                     >
-                      {outgoing ? (
+                      {way === "in" ? (
+                        <ArrowDown className="size-4" aria-hidden />
+                      ) : way === "out" ? (
                         <ArrowUp className="size-4" aria-hidden />
                       ) : (
-                        <ArrowDown className="size-4" aria-hidden />
+                        <RefreshCw className="size-4" aria-hidden />
                       )}
                     </span>
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="text-sm font-semibold">{TYPE_LABEL[tx.transactionType]}</span>
+                      <span className="text-sm font-semibold">{historyLabel(tx)}</span>
                       <span className="truncate font-mono text-xs text-muted-foreground">
                         {dateTime.format(new Date(tx.createdAt))}
                         {tx.receiptReference ? ` · ${tx.receiptReference}` : ""}
@@ -210,7 +194,7 @@ export function AccountView() {
                     <span
                       className={cn(
                         "w-24 text-right text-base font-semibold tabular-nums",
-                        !outgoing && "text-emerald-700 dark:text-emerald-300",
+                        way === "in" && "text-emerald-700 dark:text-emerald-300",
                       )}
                     >
                       {signedPoints(tx)}

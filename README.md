@@ -146,7 +146,7 @@ This is a POC. A real store would close these gaps first:
 - **An unpaid order can't be cancelled.** A `pending` order stays open; points held for it return on their own within 30 minutes.
 - **No receipts.** Orders are listed under **Orders**, but no confirmation email or invoice is sent.
 - **Points and the earn rate are set together.** OctaP's earn rate decides how many points an order earns; `POINT_VALUE_MINOR` decides what a point is worth here. At the default of 1 đồng a point, an earn rate of 5% gives back 5%. Price vouchers in the same unit: a 20,000 ₫ voucher costs 20,000 points.
-- **The Inspector is a demo tool.** It shows the signed-in customer's own OctaP calls, redacted. A real store would not show its API log to customers.
+- **The Inspector is a demo tool.** It shows the signed-in customer's own OctaP calls, redacted. A real store would not show its API log to customers. It is hidden by default: open any page with `?inspector=1` (kept for the browser session, `?inspector=0` turns it off) or set `NEXT_PUBLIC_SHOW_INSPECTOR=true`.
 
 ## Deploy (Cloudflare Workers)
 
@@ -163,6 +163,7 @@ The OctaP and VNPay side of this list is OCT-392, which the Owner and System Adm
 | --- | --- |
 | `NEXT_PUBLIC_OCTAP_API_URL` | OctaP Core testnet API URL, read by the browser and the server. Leave empty only for `https://api.octap.biz`. |
 | `NEXT_PUBLIC_OCTAP_ORG_ID` | the demo organization's ID |
+| `NEXT_PUBLIC_SHOW_INSPECTOR` | optional: `true` shows the SDK Inspector to everyone. Otherwise it shows only after `?inspector=1` |
 | `OCTAP_API_KEY` | an API key with `read` and `write` scopes, created by the Owner in the console |
 | `OCTAP_WEBHOOK_SECRET` | shown once when the Owner registers `https://<store-url>/api/octap/webhook` in the console |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | the hosted Supabase project, with every migration in `supabase/migrations/` and `seed.sql` applied |
