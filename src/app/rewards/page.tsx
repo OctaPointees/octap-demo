@@ -4,7 +4,7 @@ import { MyVouchers } from "@/components/rewards/my-vouchers";
 import { RewardsCatalog } from "@/components/rewards/rewards-catalog";
 import { missingServerEnv } from "@/lib/env";
 
-export const metadata = { title: "Rewards | Thread & Co." };
+export const metadata = { title: "Vouchers | Thread & Co." };
 export const dynamic = "force-dynamic";
 
 export default function RewardsPage() {
@@ -15,7 +15,7 @@ export default function RewardsPage() {
       <SessionExpiredNotice />
       <section className="flex flex-col gap-2">
         <p className="text-xs font-medium tracking-widest text-muted-foreground uppercase">
-          Rewards
+          Vouchers
         </p>
         <h1 className="font-heading text-3xl font-semibold tracking-tight">
           Trade your points for vouchers.

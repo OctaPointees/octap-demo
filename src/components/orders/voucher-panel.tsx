@@ -179,7 +179,7 @@ export function VoucherPanel({ order, onChange, onBusyChange, disabled }: Vouche
                 </Alert>
               )}
               {quote.options.length === 0 ? (
-                <p className="text-sm text-muted-foreground">You have no vouchers ready to use. Get one in Rewards.</p>
+                <p className="text-sm text-muted-foreground">You have no vouchers ready to use. Get one in Vouchers.</p>
               ) : (
                 <ul className="flex flex-col gap-3" aria-label="Your vouchers">
                   {quote.options.map((option) => {
