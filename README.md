@@ -154,6 +154,7 @@ The store runs on Cloudflare Workers through [OpenNext](https://opennext.js.org/
 
 - **Run the Workers build locally:** `npm run cf:preview`. It builds with OpenNext and serves the worker with `wrangler dev` on port 8787 (add `-- --port 3002` to `wrangler dev` to keep the sign-in origin). The local `.env.local` is used.
 - **Deploy through Workers Builds**, Cloudflare's build from GitHub: in the Cloudflare dashboard, connect the worker to this repository with the build command `npx opennextjs-cloudflare build` and the deploy command `npx opennextjs-cloudflare deploy`. Pushes to `main` deploy production, other branches get a preview URL.
+- **The OctaP packages must be installed.** `npm run dev` and `npm run build` (so Workers Builds too) first check that `@octap/sdk`, `@octap/browser-sdk` and `@octap/contracts` are in `node_modules`. If any is missing, they stop with one line naming it and the `npm install` command.
 - **Don't deploy from a machine with `.env` files.** The OpenNext build bundles every `.env*` file it finds into the worker, so a local deploy would ship local secrets. `npm run cf:deploy` refuses while any is present.
 - **Variables:** `NEXT_PUBLIC_*` are read at build time, so set them as build variables in Workers Builds. Set the rest as worker secrets (dashboard → Settings → Variables and Secrets, or `npx wrangler secret put <NAME>`).
 
