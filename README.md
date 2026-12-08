@@ -155,7 +155,7 @@ The store runs on Cloudflare Workers through [OpenNext](https://opennext.js.org/
 - **Run the Workers build locally:** `npm run cf:preview`. It builds with OpenNext and serves the worker with `wrangler dev` on port 8787 (add `-- --port 3002` to `wrangler dev` to keep the sign-in origin). The local `.env.local` is used.
 - **Deploy through Workers Builds**, Cloudflare's build from GitHub: in the Cloudflare dashboard, connect the worker to this repository with the build command `npx opennextjs-cloudflare build` and the deploy command `npx opennextjs-cloudflare deploy`. Pushes to `main` deploy production, other branches get a preview URL.
 - **Don't deploy from a machine with `.env` files.** The OpenNext build bundles every `.env*` file it finds into the worker, so a local deploy would ship local secrets. `npm run cf:deploy` refuses while any is present.
-- **Variables:** `NEXT_PUBLIC_*` are read at build time, so set them as build variables in Workers Builds. Set the rest as worker secrets (dashboard → Settings → Variables and Secrets, or `npx wrangler secret put <NAME>`).
+- **Variables:** every variable is read at run time, so set each as a worker variable or secret (dashboard → Settings → Variables and Secrets, or `npx wrangler secret put <NAME>`). A change applies without a rebuild. `NEXT_PUBLIC_OCTAP_ORG_ID` and `NEXT_PUBLIC_OCTAP_API_URL` keep their names, but the root layout reads them per request and passes them to the browser; only `NEXT_PUBLIC_SHOW_INSPECTOR` is still read at build time.
 
 The OctaP and VNPay side of this list is OCT-392, which the Owner and System Admin do on testnet. In the table, `<store-url>` is the worker's URL.
 

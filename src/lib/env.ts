@@ -1,5 +1,7 @@
 import "server-only";
 
+import { publicOctapEnvFrom, type PublicOctapEnv } from "@/lib/env.public";
+
 /**
  * Server-only environment. Every getter returns null when a required variable is
  * missing, so the app still builds and renders a "configure .env" notice instead
@@ -9,6 +11,15 @@ import "server-only";
 function read(name: string): string | undefined {
   const value = process.env[name]?.trim();
   return value ? value : undefined;
+}
+
+/**
+ * The browser's OctaP settings, read per request (the root layout is dynamic), so they are
+ * plain Worker variables or secrets: changing them needs no rebuild. Passed to the browser
+ * through `<Providers>`; none of them is a secret.
+ */
+export function getPublicOctapEnv(): PublicOctapEnv | null {
+  return publicOctapEnvFrom(read);
 }
 
 export interface SupabaseEnv {
