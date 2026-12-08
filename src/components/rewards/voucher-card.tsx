@@ -54,8 +54,8 @@ function validity(v: CatalogVoucher): string | null {
   return null;
 }
 
-/** How long the button says "Redeemed" after a claim, so it can't be pressed again at once. */
-const REDEEMED_MS = 3000;
+/** How long the button says "Claimed" after a claim, so it can't be pressed again at once. */
+const CLAIMED_MS = 3000;
 
 /** The footer button: full width and flush with the card's edges. */
 const FOOTER_BUTTON = "h-12 w-full rounded-none text-sm rounded-b-[1rem]";
@@ -74,19 +74,19 @@ export function VoucherCard({
 }) {
   const { status } = useAuth();
   const { step, busy, claim } = useClaim(voucher.id);
-  const [redeemed, setRedeemed] = useState(false);
+  const [claimed, setClaimed] = useState(false);
   const started = useHasStarted(voucher);
   /** When claims open, for a scheduled voucher. */
   const opens = !started && voucher.startsAt ? dateTime.format(new Date(voucher.startsAt)) : null;
 
   useEffect(() => {
-    if (!redeemed) return;
-    const timer = window.setTimeout(() => setRedeemed(false), REDEEMED_MS);
+    if (!claimed) return;
+    const timer = window.setTimeout(() => setClaimed(false), CLAIMED_MS);
     return () => window.clearTimeout(timer);
-  }, [redeemed]);
+  }, [claimed]);
 
   async function onClaim() {
-    if (await claim()) setRedeemed(true);
+    if (await claim()) setClaimed(true);
   }
   const discount = describeDiscount(
     voucher.discountType,
@@ -164,17 +164,17 @@ export function VoucherCard({
           // Kept clickable at the limit on purpose: the store shows Core's refusal and why.
           <Button
             onClick={() => void onClaim()}
-            disabled={busy || soldOut || redeemed}
+            disabled={busy || soldOut || claimed}
             className={cn(
               FOOTER_BUTTON,
-              redeemed &&
+              claimed &&
                 "bg-emerald-600 text-white hover:bg-emerald-600 disabled:opacity-100",
             )}
           >
             {busy && <Loader2 className="animate-spin" aria-hidden />}
-            {redeemed && <Check aria-hidden />}
-            {redeemed
-              ? "Redeemed"
+            {claimed && <Check aria-hidden />}
+            {claimed
+              ? "Claimed"
               : (STEP_LABEL[step.kind] ?? (soldOut ? "Sold out" : "Claim"))}
           </Button>
         ) : (
@@ -182,7 +182,8 @@ export function VoucherCard({
             <Link href="/account">Sign in to claim</Link>
           </Button>
         )}
-        {/* <ClaimMessage step={step} /> */}
+        {/* Why a claim was refused or is still pending, and the code once it is the member's. */}
+        <ClaimMessage step={step} />
       </CardFooter>
     </Card>
   );

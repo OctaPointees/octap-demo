@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 const PERKS = [
   { title: "Earn", body: "Every paid order adds points to your OctaP balance." },
   { title: "Spend", body: "Use points to take money off at checkout." },
-  { title: "Trade", body: "Swap points for vouchers in Rewards." },
+  { title: "Trade", body: "Swap points for vouchers on the Vouchers page." },
 ] as const;
 
 export default async function HomePage({ searchParams }: PageProps<"/">) {

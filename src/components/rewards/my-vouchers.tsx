@@ -85,7 +85,7 @@ export function MyVouchers() {
         <p className="border-t py-6 text-sm text-muted-foreground">
           No vouchers yet.{" "}
           <Link href="/rewards" className="underline underline-offset-4">
-            Browse rewards
+            Browse vouchers
           </Link>
         </p>
       ) : (
