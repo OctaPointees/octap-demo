@@ -4,12 +4,12 @@ import { createOctapAuth, type OctapAuth, type OctapUser } from "@octap/browser-
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { setTokenGetter } from "@/lib/api";
-import { getPublicOctapEnv } from "@/lib/env.public";
+import type { PublicOctapEnv } from "@/lib/env.public";
 
 export type AuthStatus = "unconfigured" | "loading" | "signed-in" | "signed-out";
 
 interface AuthContextValue {
-  /** Null when the NEXT_PUBLIC_OCTAP_* variables are missing. */
+  /** Null when the store's OctaP organization ID isn't set. */
   auth: OctapAuth | null;
   user: OctapUser | null;
   status: AuthStatus;
@@ -25,9 +25,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 let authSingleton: OctapAuth | null | undefined;
 
 /** One OctapAuth per page. The session sits in sessionStorage (`persistence: 'session'`). */
-function getAuth(): OctapAuth | null {
+function getAuth(env: PublicOctapEnv | null): OctapAuth | null {
   if (authSingleton !== undefined) return authSingleton;
-  const env = getPublicOctapEnv();
   authSingleton = env
     ? createOctapAuth({
         organizationId: env.organizationId,
@@ -38,10 +37,10 @@ function getAuth(): OctapAuth | null {
   return authSingleton;
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+/** `config` is read by the server per request and passed down, so server and browser agree on it. */
+export function AuthProvider({ config, children }: { config: PublicOctapEnv | null; children: ReactNode }) {
   const [user, setUser] = useState<OctapUser | null>(null);
-  // NEXT_PUBLIC_ values are inlined at build time, so server and browser agree on this
-  const [status, setStatus] = useState<AuthStatus>(() => (getPublicOctapEnv() ? "loading" : "unconfigured"));
+  const [status, setStatus] = useState<AuthStatus>(() => (config ? "loading" : "unconfigured"));
   const [sessionExpired, setSessionExpired] = useState(false);
   // set while the customer signs out on purpose, so that sign-out is not shown as an expiry
   const signingOut = useRef(false);
@@ -49,7 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // the SDK touches window/sessionStorage, so create it only in the browser
-    const instance = getAuth();
+    const instance = getAuth(config);
     if (!instance) return;
     setTokenGetter(() => (instance.currentUser ? instance.getIdToken() : null));
     const unsubscribe = instance.onAuthStateChanged((next) => {
@@ -64,11 +63,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribe();
       setTokenGetter(null);
     };
+    // config comes from the server once per page load and never changes afterwards
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // status only leaves "loading" inside the SDK listener, which runs in the browser,
   // so the SDK is never created during server rendering
-  const auth = status === "signed-in" || status === "signed-out" ? getAuth() : null;
+  const auth = status === "signed-in" || status === "signed-out" ? getAuth(config) : null;
 
   const signOut = useCallback(async () => {
     if (!auth) return;
