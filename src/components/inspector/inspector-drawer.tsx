@@ -6,6 +6,7 @@ import { useState } from "react";
 import { EmailLine } from "@/components/inspector/email-line";
 import { OpRow, WebhookLine } from "@/components/inspector/op-row";
 import { ACTIVITY_REFRESH_MS, useActivity } from "@/components/inspector/use-activity";
+import { useInspectorEnabled } from "@/components/inspector/use-inspector-enabled";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -94,10 +95,14 @@ function InspectorBody({ open }: { open: boolean }) {
  * The SDK Inspector: a drawer that lists every OctaP call made for the signed-in
  * customer (method, idempotency key, status) with the webhooks that settled it.
  * It is non-modal, so the store stays usable while it is open; that is how it is
- * watched during a demo. It reads `/api/activity` only while open.
+ * watched during a demo. It reads `/api/activity` only while open. Hidden from shoppers unless a
+ * presenter turns it on (see `useInspectorEnabled`).
  */
 export function InspectorDrawer() {
+  const enabled = useInspectorEnabled();
   const [open, setOpen] = useState(false);
+
+  if (!enabled) return null;
 
   return (
     <>
