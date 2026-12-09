@@ -18,6 +18,8 @@ interface AuthContextValue {
   /** Call when the server answers 401 to a signed-in request. Signs out and shows the notice. */
   expireSession: () => void;
   signOut: () => Promise<void>;
+  /** OctaP's receipt site, for "View receipt" links; null when the store isn't set up. */
+  receiptUrl: string | null;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -86,8 +88,8 @@ export function AuthProvider({ config, children }: { config: PublicOctapEnv | nu
   }, [auth]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ auth, user, status, sessionExpired, expireSession, signOut }),
-    [auth, user, status, sessionExpired, expireSession, signOut],
+    () => ({ auth, user, status, sessionExpired, expireSession, signOut, receiptUrl: config?.receiptUrl ?? null }),
+    [auth, user, status, sessionExpired, expireSession, signOut, config],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

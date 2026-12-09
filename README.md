@@ -132,6 +132,7 @@ This is a POC. A real store would close these gaps first:
   - A real store keeps its own `user_id ↔ member_id` table, because OctaP has no field for a merchant's user ID.
   - It would use that table for addresses, support and order history that outlives a loyalty account.
 - **The session is kept in `sessionStorage`.**
+  - `@octap/browser-sdk` (0.4) keeps the customer's signing key in a hidden frame on OctaP's own origin, never in this page, and that frame signs only what Core prepared for this organization. The store sends no Content Security Policy; if you add one, allow the OctaP API origin in `frame-src`.
   - `@octap/browser-sdk` runs with `persistence: 'session'`, so closing the tab signs the customer out. Every server call re-checks the customer token (bound to this organization, valid up to an hour) with `verifyCustomer`.
   - A real store would usually keep its own server session, issued once the token is verified, rather than send the OctaP token on every request.
 - **Payment runs in the VNPay sandbox only.**
@@ -163,6 +164,7 @@ The OctaP and VNPay side of this list is OCT-392, which the Owner and System Adm
 | Variable | Where it comes from |
 | --- | --- |
 | `NEXT_PUBLIC_OCTAP_API_URL` | OctaP Core testnet API URL, read by the browser and the server. Leave empty only for `https://api.octap.biz`. |
+| `NEXT_PUBLIC_OCTAP_RECEIPT_URL` | OctaP's receipt site, opened by **View receipt** on My vouchers. Leave empty for `https://me.octap.biz`. |
 | `NEXT_PUBLIC_OCTAP_ORG_ID` | the demo organization's ID |
 | `NEXT_PUBLIC_SHOW_INSPECTOR` | optional: `true` shows the SDK Inspector to everyone. Otherwise it shows only after `?inspector=1` |
 | `OCTAP_API_KEY` | an API key with `read` and `write` scopes, created by the Owner in the console |
