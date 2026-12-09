@@ -1,6 +1,8 @@
 "use client";
 
 import { OctapAuthError } from "@octap/browser-sdk";
+
+import { signingProblem } from "@/lib/octap/signing-errors";
 import { useCallback, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -52,6 +54,11 @@ export function useClaim(voucherId: string) {
         } catch (error) {
           if (error instanceof OctapAuthError && SIGN_IN_AGAIN.has(error.code)) {
             setStep({ kind: "error", message: "Your session ended. Sign in again, then claim again." });
+            return false;
+          }
+          const problem = error instanceof OctapAuthError ? signingProblem(error.code) : null;
+          if (problem) {
+            setStep({ kind: "error", message: `${problem.title}. ${problem.body}` });
             return false;
           }
           if (error instanceof OctapAuthError && error.code === "wrong-account") {

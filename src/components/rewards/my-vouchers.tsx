@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, RefreshCw, Ticket } from "lucide-react";
+import { Check, Copy, ExternalLink, RefreshCw, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -10,6 +10,7 @@ import { StatusPill, type PillTone } from "@/components/rewards/status-pill";
 import { VoucherTicket } from "@/components/rewards/voucher-ticket";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { voucherReceiptUrl } from "@/lib/receipts";
 import { type MemberVoucher, type OwnershipStatus } from "@/lib/rewards/types";
 
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
@@ -55,7 +56,7 @@ function CopyCode({ code }: { code: string }) {
 
 /** The signed-in member's vouchers, with a Use button on each one that is ready. */
 export function MyVouchers() {
-  const { status } = useAuth();
+  const { status, receiptUrl } = useAuth();
   const { vouchers, error, loading, reload } = useMyVouchers();
 
   if (status !== "signed-in") return null;
@@ -118,6 +119,18 @@ export function MyVouchers() {
                     {v.serialCode}
                   </code>
                   <CopyCode code={v.serialCode} />
+                  {receiptUrl && (
+                    // OctaP's public receipt of this copy: what happened to it, and the check anyone can run
+                    <a
+                      href={voucherReceiptUrl(receiptUrl, v.serialCode)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <ExternalLink className="size-3.5" aria-hidden />
+                      View receipt
+                    </a>
+                  )}
                 </div>
               </div>
             </VoucherTicket>

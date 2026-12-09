@@ -24,6 +24,7 @@ import { api, ApiError } from "@/lib/api";
 import { formatVnd } from "@/lib/money";
 import { STATUS_LABEL } from "@/lib/orders/labels";
 import type { OrderStatus, OrderView, PayResponse } from "@/lib/orders/types";
+import { signingProblem } from "@/lib/octap/signing-errors";
 import { formatPoints } from "@/lib/points";
 import { queryKeys } from "@/lib/query-client";
 
@@ -54,6 +55,8 @@ function needsPolling(order: OrderView): boolean {
 }
 
 function messageOf(error: unknown): string {
+  const problem = error instanceof OctapAuthError ? signingProblem(error.code) : null;
+  if (problem) return `${problem.title}. ${problem.body}`;
   return error instanceof Error ? error.message : String(error);
 }
 

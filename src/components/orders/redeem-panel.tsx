@@ -18,6 +18,7 @@ import type {
   RedeemQuote,
   ReserveResponse,
 } from "@/lib/orders/types";
+import { signingProblem } from "@/lib/octap/signing-errors";
 import { formatPoints } from "@/lib/points";
 
 const POLL_MS = 3000;
@@ -180,6 +181,8 @@ export function RedeemPanel({
           title: "Session expired",
           body: "Sign in again, then use your points.",
         });
+      } else if (error instanceof OctapAuthError && signingProblem(error.code)) {
+        setNotice({ tone: "error", ...signingProblem(error.code)! });
       } else {
         setNotice({
           tone: "error",
