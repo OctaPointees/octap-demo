@@ -31,21 +31,21 @@ function steps(order: OrderView): Step[] {
   switch (earn.state) {
     case "skipped":
       pendingStep = { label: "Points pending", state: "skipped", detail: "Nothing was paid, so there is nothing to earn on." };
-      confirmedStep = { label: "Points confirmed", state: "skipped" };
+      confirmedStep = { label: "Points verified", state: "skipped" };
       break;
     case "checking":
       pendingStep = { label: "Points pending", state: "current", detail: "Checking the points for this order…" };
-      confirmedStep = { label: "Points confirmed", state: "todo" };
+      confirmedStep = { label: "Points verified", state: "todo" };
       break;
     case "pending":
       pendingStep = { label: "Points pending", state: "current", detail: estimate };
-      confirmedStep = { label: "Points confirmed", state: "todo" };
+      confirmedStep = { label: "Points verified", state: "todo" };
       break;
     case "confirmed":
     case "reversed":
       pendingStep = { label: "Points pending", state: "done", detail: estimate };
       confirmedStep = {
-        label: earn.state === "reversed" ? "Points reversed" : "Points confirmed",
+        label: earn.state === "reversed" ? "Points reversed" : "Points verified",
         state: "done",
         detail:
           earn.points != null
@@ -56,11 +56,11 @@ function steps(order: OrderView): Step[] {
       break;
     case "failed":
       pendingStep = { label: "Points pending", state: "failed", detail: "No points were earned." };
-      confirmedStep = { label: "Points confirmed", state: "todo" };
+      confirmedStep = { label: "Points verified", state: "todo" };
       break;
     default:
       pendingStep = { label: "Points pending", state: "todo" };
-      confirmedStep = { label: "Points confirmed", state: "todo" };
+      confirmedStep = { label: "Points verified", state: "todo" };
   }
 
   return [{ label: "Order placed", state: "done" }, paidStep, pendingStep, confirmedStep];
@@ -92,7 +92,7 @@ const STATE_LABEL: Record<StepState, string> = {
   todo: "not yet",
 };
 
-/** Order placed → Paid → Points pending → Points confirmed. */
+/** Order placed → Paid → Points pending → Points verified. */
 export function OrderTimeline({ order }: { order: OrderView }) {
   return (
     <ol className="flex flex-col">
