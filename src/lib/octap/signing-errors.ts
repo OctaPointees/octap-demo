@@ -11,7 +11,7 @@ export function signingProblem(code: string): { title: string; body: string } | 
   if (code === "signer-unavailable")
     return {
       title: "Approving isn't available right now",
-      body: "The approval window didn't answer. Reload the page and try again.",
+      body: "OctaP didn't answer. Reload the page and try again.",
     };
   return null;
 }
