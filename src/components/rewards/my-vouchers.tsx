@@ -16,7 +16,7 @@ const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: 
 
 const STATUS: Record<OwnershipStatus, { label: string; tone: PillTone }> = {
   AVAILABLE: { label: "Ready to use", tone: "positive" },
-  RESERVED: { label: "Confirming", tone: "neutral" },
+  RESERVED: { label: "Verifying…", tone: "neutral" },
   REDEEMED: { label: "Used", tone: "neutral" },
   EXPIRED: { label: "Expired", tone: "negative" },
   CANCELLED: { label: "Cancelled", tone: "neutral" },
@@ -24,7 +24,7 @@ const STATUS: Record<OwnershipStatus, { label: string; tone: PillTone }> = {
 
 function detail(v: MemberVoucher): string {
   if (v.status === "REDEEMED" && v.redeemedAt) return `Used ${date.format(new Date(v.redeemedAt))}`;
-  if (v.status === "RESERVED") return "Waiting for the chain to confirm your claim";
+  if (v.status === "RESERVED") return "Your claim is being verified";
   if (v.status === "CANCELLED") return "Cancelled, points returned";
   if (v.expiresAt) return `${v.status === "EXPIRED" ? "Expired" : "Use by"} ${date.format(new Date(v.expiresAt))}`;
   return `Claimed ${date.format(new Date(v.claimedAt))}`;

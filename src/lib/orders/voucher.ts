@@ -306,7 +306,7 @@ export async function confirmOrderVoucher(orderId: string, memberId: string): Pr
     throw new OrderError(409, "voucher_not_selected", "Choose a voucher first.");
   }
   if (!(await allUsedForThisOrder(order))) {
-    throw new OrderError(409, "confirming", "The vouchers are still being confirmed on-chain. Try again in a moment.");
+    throw new OrderError(409, "confirming", "The vouchers are still being verified. Try again in a moment.");
   }
   await confirmUsed(order);
   return getOrderView(order.id);

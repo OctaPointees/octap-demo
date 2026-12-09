@@ -271,7 +271,7 @@ const RULES: { match: RegExp; status: number; code: RewardsErrorCode; message: (
     match: /no on-chain CreditAccount|no linked Sui address/i,
     status: 409,
     code: "in_progress",
-    message: () => "Your membership is still being set up on-chain. Try again in a minute.",
+    message: () => "Your membership is still being set up. Try again in a minute.",
   },
 ];
 

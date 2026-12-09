@@ -44,5 +44,5 @@ export async function spendOrderVoucher(
       await wait(CONFIRM_INTERVAL_MS);
     }
   }
-  throw new Error("The vouchers are taking a while to confirm on-chain. Press Pay again in a moment.");
+  throw new Error("The vouchers are still being verified. Press Pay again in a moment.");
 }

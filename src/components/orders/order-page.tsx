@@ -442,7 +442,7 @@ function SignedInOrder({ orderId }: { orderId: string }) {
                   ? payStep === "signing"
                     ? "Using your voucher…"
                     : payStep === "confirming"
-                      ? "Confirming voucher on-chain…"
+                      ? "Verifying voucher…"
                       : "Paying…"
                   : order.status === "awaiting_payment"
                     ? "Resume payment"

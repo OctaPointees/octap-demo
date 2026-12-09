@@ -45,7 +45,7 @@ function useHasStarted(voucher: CatalogVoucher): boolean {
 const STEP_LABEL: Partial<Record<ClaimStep["kind"], string>> = {
   reserving: "Reserving…",
   signing: "Signing…",
-  confirming: "Confirming on-chain…",
+  confirming: "Verifying…",
 };
 
 function validity(v: CatalogVoucher): string | null {

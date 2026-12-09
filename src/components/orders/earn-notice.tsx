@@ -18,8 +18,8 @@ const FAILURE: Record<EarnFailureReason, { title: string; body: string }> = {
     body: "This order is too small to earn a point.",
   },
   chain: {
-    title: "The points could not be recorded",
-    body: "OctaP accepted the earn, but the chain did not confirm it. The order is paid; you can try again.",
+    title: "Points not verified",
+    body: "OctaP accepted the earn, but it couldn't be verified. The order is paid; you can try again.",
   },
   other: {
     title: "No points for this order",
@@ -38,8 +38,8 @@ export function EarnNotice({ earn, retrying, onRetry }: EarnNoticeProps) {
   if (earn.state === "pending") {
     return (
       <p className="text-xs text-muted-foreground">
-        Points stay pending until the chain confirms them. A first earn also opens your on-chain account, so it can
-        take a little longer.
+        Your points are being verified. A first earn also sets up your membership, so it can take a little
+        longer.
       </p>
     );
   }
