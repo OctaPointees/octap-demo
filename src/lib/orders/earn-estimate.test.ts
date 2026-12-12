@@ -6,7 +6,7 @@ describe("estimateEarn", () => {
   const onePercent = { earnBps: 100, campaign: null };
 
   it("earns the rate on the goods total", () => {
-    // 7.479.000 ₫ of goods at 1%: the 74,790 points a paid demo order earned
+    // 7.479.000 ₫ of goods at 1%: the 74.790 points a paid demo order earned
     expect(estimateEarn(7_479_000, onePercent)).toBe(74_790);
   });
 

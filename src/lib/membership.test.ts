@@ -42,12 +42,12 @@ describe("toLevelCard", () => {
     expect(toLevelCard(answer())).toEqual({
       level: { id: "l1", name: "Silver", boost: "1.5x points", setByStore: false, rank: null },
       progress: {
-        total: "1,250 points",
+        total: "1.250 points",
         next: {
           name: "Gold",
           boost: "2x points",
-          target: "5,000 points",
-          remaining: "3,750 points",
+          target: "5.000 points",
+          remaining: "3.750 points",
           percent: 25,
         },
         window: null,
@@ -84,7 +84,7 @@ describe("toLevelCard", () => {
   it("says when the customer is at the highest level", () => {
     const base = answer();
     const card = toLevelCard(answer({ progress: { ...base.progress!, next: null } }));
-    expect(card?.progress).toMatchObject({ total: "1,250 points", next: null });
+    expect(card?.progress).toMatchObject({ total: "1.250 points", next: null });
   });
 
   it("shows no progress when levels are set by hand or by the store's own code", () => {
@@ -128,7 +128,7 @@ describe("toLevelCard", () => {
 
 describe("formatRuleAmount", () => {
   it("uses the rule's unit", () => {
-    expect(formatRuleAmount("POINTS_EARNED", 1_000)).toBe("1,000 points");
+    expect(formatRuleAmount("POINTS_EARNED", 1_000)).toBe("1.000 points");
     expect(formatRuleAmount("MONEY_SPENT", 1_500_000)).toMatch(/^1\.500\.000\s₫$/);
     expect(formatRuleAmount("PURCHASE_COUNT", 1)).toBe("1 order");
     expect(formatRuleAmount("PURCHASE_COUNT", 3)).toBe("3 orders");
