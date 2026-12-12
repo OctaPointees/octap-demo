@@ -21,7 +21,7 @@ export interface LevelCard {
   } | null;
   /** How far the next level is; `null` while levels aren't counted (set by hand, or by the store's own code). */
   progress: {
-    /** What counts so far, in the rule's unit: "1,250 points", "1.500.000 ₫", "3 orders". */
+    /** What counts so far, in the rule's unit: "1.250 points", "1.500.000 ₫", "3 orders". */
     total: string;
     /** `null` at the highest level. */
     next: {
