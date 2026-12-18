@@ -174,6 +174,11 @@ export function RedeemPanel({
     try {
       signature = await auth.signTransaction(reservation.transactionBytes);
     } catch (error) {
+      // Cancelled in OctaP's own confirmation: the same as Cancel here, nothing was spent.
+      if (error instanceof OctapAuthError && (error.code as string) === "signing-declined") {
+        decline();
+        return;
+      }
       if (error instanceof OctapAuthError && SIGN_OUT_CODES.has(error.code)) {
         expireSession();
         setNotice({
